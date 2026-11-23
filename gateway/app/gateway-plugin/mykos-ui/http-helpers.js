@@ -1,6 +1,6 @@
 // Utilidades HTTP, estáticos, proxy inverso y formato de conversaciones para mykos-ui.
 
-import { appendFileSync, createReadStream, mkdirSync, readdirSync, statSync } from "node:fs";
+import { appendFileSync, chmodSync, createReadStream, mkdirSync, readdirSync, renameSync, statSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createHmac } from "node:crypto";
 import http from "node:http";
@@ -333,12 +333,34 @@ export function proxyRequest(req, res, backendUrl, bufferedBodyOverride = null, 
   });
 }
 
-export function controlAudit(file, event) {
+export const CONTROL_AUDIT_MAX_BYTES = 5 * 1024 * 1024;
+let lastControlAuditWarnAt = 0;
+
+export function controlAudit(file, event, maxBytes = CONTROL_AUDIT_MAX_BYTES) {
   try {
-    mkdirSync(path.dirname(file), { recursive: true });
-    appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...event })}\n`, "utf8");
-  } catch {
-    // El diario no puede tumbar una respuesta de modelo o una herramienta.
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    try {
+      const st = statSync(file);
+      if (maxBytes > 0 && st.size >= maxBytes) {
+        const rotated = `${file}.1`;
+        renameSync(file, rotated);
+        try { chmodSync(rotated, 0o600); } catch {}
+      } else if ((st.mode & 0o077) !== 0) {
+        try { chmodSync(file, 0o600); } catch {}
+      }
+    } catch {}
+    appendFileSync(
+      file,
+      `${JSON.stringify({ at: new Date().toISOString(), ...event })}\n`,
+      { encoding: "utf8", mode: 0o600 },
+    );
+  } catch (error) {
+    // El diario no puede tumbar una respuesta de modelo o una herramienta, pero deja aviso acotado.
+    const now = Date.now();
+    if (now - lastControlAuditWarnAt >= 60_000) {
+      lastControlAuditWarnAt = now;
+      console.warn(`[mykos-ui] controlAudit write failed (${file}): ${error?.message || error}`);
+    }
   }
 }
 
