@@ -58,6 +58,38 @@ class TestHardeningQueue(unittest.TestCase):
         self.assertEqual(int(js_match.group(1)), int(py_match.group(1)))
         self.assertEqual(int(py_match.group(1)), 10)
 
+    def test_tool_call_parser_recovers_tool_name_in_kind(self) -> None:
+        """Modelos como Mistral a veces ponen el nombre de la herramienta en `kind`."""
+        import sys
+        app_dir = str(ROOT / "gateway" / "app")
+        if app_dir not in sys.path:
+            sys.path.insert(0, app_dir)
+        from core.runners import parse_gemini_response
+
+        raw_both = json.dumps({
+            "kind": "swarm_read_board",
+            "content": "",
+            "tool_name": "swarm_read_board",
+            "arguments": {"since_seq": 15, "limit": 10},
+        })
+        parsed = parse_gemini_response(raw_both)
+        self.assertEqual(parsed["kind"], "tool_call")
+        self.assertEqual(parsed["tool_name"], "swarm_read_board")
+        self.assertEqual(parsed["arguments"], {"since_seq": 15, "limit": 10})
+
+        raw_kind_only = json.dumps({
+            "kind": "swarm_read_board",
+            "arguments": {"limit": 5},
+        })
+        parsed2 = parse_gemini_response(raw_kind_only)
+        self.assertEqual(parsed2["kind"], "tool_call")
+        self.assertEqual(parsed2["tool_name"], "swarm_read_board")
+        self.assertEqual(parsed2["arguments"], {"limit": 5})
+
+        raw_unknown = json.dumps({"kind": "not_a_tool", "content": "Hola"})
+        parsed3 = parse_gemini_response(raw_unknown)
+        self.assertEqual(parsed3, {"kind": "answer", "content": "Hola"})
+
 
 if __name__ == "__main__":
     unittest.main()

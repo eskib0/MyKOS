@@ -96,15 +96,28 @@ def parse_gemini_response(result_text: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         return {"kind": "answer", "content": cleaned}
 
-    kind = str(data.get("kind", "")).strip().casefold()
+    kind_raw = str(data.get("kind", "")).strip()
+    kind = kind_raw.casefold()
     content = str(data.get("content", ""))
+    allowed_tools = {
+        str((schema.get("function") or {}).get("name", ""))
+        for schema in TOOL_SCHEMAS
+        if isinstance(schema, dict) and isinstance(schema.get("function"), dict)
+    }
+    inferred_tool = str(data.get("tool_name", "")).strip()
     if kind not in {"answer", "tool_call"}:
-        return {"kind": "answer", "content": content or cleaned}
+        if inferred_tool in allowed_tools:
+            kind = "tool_call"
+        elif kind_raw in allowed_tools:
+            kind = "tool_call"
+            inferred_tool = kind_raw
+        else:
+            return {"kind": "answer", "content": content or cleaned}
 
     if kind == "answer":
         return {"kind": "answer", "content": content.strip() if content is not None else cleaned}
 
-    tool_name = str(data.get("tool_name", "")).strip()
+    tool_name = inferred_tool
     raw_arguments = data.get("arguments", {})
     if isinstance(raw_arguments, str):
         try:
@@ -121,11 +134,6 @@ def parse_gemini_response(result_text: str) -> dict[str, Any]:
     else:
         arguments = {}
 
-    allowed_tools = {
-        str((schema.get("function") or {}).get("name", ""))
-        for schema in TOOL_SCHEMAS
-        if isinstance(schema, dict) and isinstance(schema.get("function"), dict)
-    }
     if not tool_name or tool_name not in allowed_tools:
         return {"kind": "answer", "content": content.strip() or f"Herramienta no reconocida: {tool_name}"}
 
