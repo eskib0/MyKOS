@@ -8299,12 +8299,40 @@ const SWARM_TEAM_TEMPLATES = {
       },
     ],
   },
+  factoria: {
+    label: "Factoría de Software (4 Agentes)",
+    closingInstruction: (m1, restNames) =>
+      `REGLA ESTRICTA DE TURNOS: trabaja SOLO en tu Fase 1 sin pisar ficheros de fases posteriores y crea el proyecto en una carpeta limpia (por defecto ~/Proyectos_Swarm/<nombre-corto> salvo que la misión indique otra ruta). Usa herramientas reales en disco. Al terminar, cede el turno mencionando con @ ÚNICAMENTE a ${m1.name} con la ruta exacta creada y su encargo concreto (recuérdale en texto plano, sin arroba, seguir estrictamente uno por uno la cadena ${restNames} hasta cerrar con coordinator).`,
+    members: [
+      {
+        name: "arquitecto",
+        role: "Arquitecto de Software y Contrato API",
+        task: "crea la carpeta del proyecto en disco, diseña la arquitectura modular, el esquema SQLite y escribe SPEC.md con rutas HTTP exactas, JSON de entrada/salida, códigos de error, puerto local y casos borde (NO programes la app); al terminar menciona únicamente a @backend",
+      },
+      {
+        name: "backend",
+        role: "Ingeniero Backend, SQLite y API",
+        task: "lee SPEC.md (#seq), implementa la base de datos SQLite y el servidor HTTP real en Python 3 estándar (db.py y server.py sin dependencias externas rotas, con validaciones reales, estáticos y exportación), comprueba que compila y responde a peticiones reales; al terminar menciona únicamente a @frontend",
+      },
+      {
+        name: "frontend",
+        role: "Ingeniero Frontend UI/UX",
+        task: "lee SPEC.md y los endpoints reales del backend (#seq), construye una interfaz web oscura moderna, limpia y funcional (static/index.html, styles.css y app.js con visualizaciones/gráficas en vivo, formularios, filtros, exportación y manejo de errores), verifica sintaxis JS con node --check; al terminar menciona únicamente a @qa-verificador",
+      },
+      {
+        name: "qa-verificador",
+        role: "Ingeniero QA, Tests y Arranque Local",
+        task: "escribe y ejecuta una batería real de tests automáticos (tests/test_app.py con unittest contra la API real, CRUD, validaciones, persistencia SQLite y carga del frontend); si hallas un bug real, arregla o reabre únicamente al responsable con el error exacto; cuando todo pase en verde, deja la app lista con comando/URL exacta para probar en navegador y entrega el veredicto final a @coordinator",
+      },
+    ],
+  },
 };
 
 async function deployQuickSwarmTeam() {
   const chosenModel = elements.swarmWorkerModel?.value || "inherit";
   const model = chosenModel === "inherit" ? (selectedModel() || "inherit") : chosenModel;
   const titleText = (elements.swarmTitleInput?.value || "").trim() || "Equipo Swarm MyKOS";
+  const extraBrief = (elements.swarmWorkerBrief?.value || "").trim();
   const templateKey = elements.swarmTeamTemplate?.value || "ingenieria";
   const template = SWARM_TEAM_TEMPLATES[templateKey] || SWARM_TEAM_TEMPLATES.ingenieria;
   const members = Array.isArray(template.members) && template.members.length >= 2
@@ -8326,8 +8354,9 @@ async function deployQuickSwarmTeam() {
     ? template.closingInstruction(m1, restNames)
     : `Ejecuta ahora tu Fase 1 con herramientas reales, publica tus hallazgos citando rutas/evidencias y termina mencionando con @ a ${m1.name} con su encargo concreto (recordándole continuar con ${restNames || "el siguiente paso"} para el cierre hacia coordinator).`;
 
+  const briefSection = extraBrief ? `\n\nREQUISITOS DE LA MISIÓN:\n${stripMentions(extraBrief)}\n` : "\n";
   const firstBrief = (
-    `Misión "${titleText}" (${template.label}). Flujo encadenado en ${members.length} fases:\n`
+    `Misión "${titleText}" (${template.label}).${briefSection}Flujo encadenado en ${members.length} fases:\n`
     + phaseLines.join("\n")
     + `\n${closing}`
   );
