@@ -74,6 +74,15 @@ def parse_gemini_response(result_text: str) -> dict[str, Any]:
                 repaired = re.sub(r',\s*"\s*"\s*', ', "', candidate)
                 repaired = re.sub(r',\s*([}\]])', r'\1', repaired)
                 data = _try_load(repaired)
+            if data is None:
+                try:
+                    decoded, end_idx = json.JSONDecoder(strict=False).raw_decode(candidate)
+                    trailing = candidate[end_idx:].strip()
+                    if isinstance(decoded, dict) and ("kind" in decoded or "tool_name" in decoded):
+                        if not trailing or re.fullmatch(r"[}\]\s`]+", trailing):
+                            data = decoded
+                except Exception:
+                    pass
 
     if data is None:
         repaired = re.sub(r',\s*"\s*"\s*', ', "', text)
@@ -98,7 +107,8 @@ def parse_gemini_response(result_text: str) -> dict[str, Any]:
 
     kind_raw = str(data.get("kind", "")).strip()
     kind = kind_raw.casefold()
-    content = str(data.get("content", ""))
+    raw_content_val = data.get("content")
+    content = "" if raw_content_val is None else str(raw_content_val)
     allowed_tools = {
         str((schema.get("function") or {}).get("name", ""))
         for schema in TOOL_SCHEMAS
@@ -115,7 +125,7 @@ def parse_gemini_response(result_text: str) -> dict[str, Any]:
             return {"kind": "answer", "content": content or cleaned}
 
     if kind == "answer":
-        return {"kind": "answer", "content": content.strip() if content is not None else cleaned}
+        return {"kind": "answer", "content": content.strip()}
 
     tool_name = inferred_tool
     raw_arguments = data.get("arguments", {})
@@ -324,6 +334,28 @@ def execute_openai_json_tool_loop(
     permission_mode: str = "supervisado",
 ) -> dict[str, Any]:
     sys_prompt = system_prompt_fn({"name": model, "provider": provider, "remote": True})
+    extra_sys_parts = [
+        str(item.get("content") or "").strip()
+        for item in messages
+        if isinstance(item, dict)
+        and str(item.get("role", "")).strip().casefold() == "system"
+        and str(item.get("content") or "").strip()
+    ]
+    if any("REGLAS DE OPERACIÓN EN EL SWARM:" in part for part in extra_sys_parts):
+        sys_prompt = re.sub(
+            r"^- \*\*Motor Multi-Agente MyKOS Swarm[^\n]*\n?",
+            "",
+            sys_prompt,
+            flags=re.MULTILINE,
+        )
+        sys_prompt = re.sub(
+            r"^- swarm_(?:post|add_worker|kill):[^\n]*(?:\n  Parámetros:[^\n]*)?\n?",
+            "",
+            sys_prompt,
+            flags=re.MULTILINE,
+        )
+    if extra_sys_parts:
+        sys_prompt = sys_prompt.rstrip() + "\n\n" + "\n\n".join(extra_sys_parts)
     working_messages = [dict(item) for item in messages if str(item.get("role", "")).strip().casefold() != "system"]
     source_cards = source_cards_fn(working_messages, current_turn_only=True)
     tool_names: list[str] = []

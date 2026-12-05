@@ -41,6 +41,17 @@ KNOWN_STRATA_MODELS: dict[str, dict[str, Any]] = {
         "thinking_capable": True,
         "tools_capable": True,
     },
+    "qwen3.8-flash-next-iq2_xs-128k": {
+        "label": "Strata · Qwen3.8 Flash-Next (125B IQ2_XS 128K)",
+        "parameter_size": "125B",
+        "family": "Qwen3.8 · qwen4exp",
+        "quantization": "IQ2_XS",
+        "context_length": 131072,
+        "capabilities": ["chat", "completion", "thinking", "tools"],
+        "vision_capable": False,
+        "thinking_capable": True,
+        "tools_capable": True,
+    },
     "qwen3.6-35b-a3b": {
         "label": "Strata · Qwen3.6 (35B-A3B Visión + MTP)",
         "parameter_size": "35B (3B activos)",

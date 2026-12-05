@@ -287,6 +287,16 @@ const elements = {
   grokApiKey: document.querySelector("#grok-api-key"),
   grokApiSave: document.querySelector("#grok-api-save"),
   grokModels: document.querySelector("#grok-models"),
+  bedrockRefresh: document.querySelector("#bedrock-refresh"),
+  bedrockStatus: document.querySelector("#bedrock-status"),
+  bedrockRegion: document.querySelector("#bedrock-region"),
+  bedrockOauthConnect: document.querySelector("#bedrock-oauth-connect"),
+  bedrockApiToggle: document.querySelector("#bedrock-api-toggle"),
+  bedrockLogout: document.querySelector("#bedrock-logout"),
+  bedrockKeyRow: document.querySelector("#bedrock-key-row"),
+  bedrockApiKey: document.querySelector("#bedrock-api-key"),
+  bedrockApiSave: document.querySelector("#bedrock-api-save"),
+  bedrockModels: document.querySelector("#bedrock-models"),
   nvidiaApiRefresh: document.querySelector("#nvidia-api-refresh"),
   nvidiaApiConnect: document.querySelector("#nvidia-api-connect"),
   nvidiaApiLogout: document.querySelector("#nvidia-api-logout"),
@@ -3063,6 +3073,7 @@ function renderOAuthStatus(data = {}) {
   renderOpenRouterOAuthStatus();
   renderMetaOAuthStatus();
   renderGrokStatus();
+  renderBedrockStatus();
   renderNvidiaApiStatus();
   renderKimiApiStatus();
   renderGeminiApiStatus();
@@ -3317,6 +3328,67 @@ function renderGrokStatus() {
   }
 }
 
+function renderBedrockStatus() {
+  if (!elements.bedrockStatus) return;
+  const models = state.models.filter((item) => item.provider === "bedrock_api");
+  const auth = state.oauth?.bedrock_api || state.oauthProviders.find((item) => item.id === "bedrock_api") || {};
+  const connected = Boolean(auth.authenticated || models.some((item) => item.auth_status === "autenticado"));
+  const region = auth.region || elements.bedrockRegion?.value || "eu-north-1";
+  if (elements.bedrockRegion && auth.region && [...elements.bedrockRegion.options].some((o) => o.value === auth.region)) {
+    elements.bedrockRegion.value = auth.region;
+  }
+
+  if (connected) {
+    const methodText = auth.auth_method || `Amazon Bedrock (${region})`;
+    elements.bedrockStatus.textContent = `${methodText} conectada en MyKOS. ${models.length} modelos disponibles.`;
+    if (elements.bedrockOauthConnect) {
+      elements.bedrockOauthConnect.textContent = "Actualizar modelos";
+      elements.bedrockOauthConnect.disabled = false;
+    }
+    if (elements.bedrockLogout) elements.bedrockLogout.hidden = false;
+    if (elements.bedrockApiToggle) elements.bedrockApiToggle.hidden = true;
+    if (elements.bedrockKeyRow) elements.bedrockKeyRow.hidden = true;
+    if (elements.bedrockModels) {
+      elements.bedrockModels.textContent = models.length
+        ? models.map((item) => item.label || item.name).join(" · ")
+        : "Los modelos de Amazon Bedrock aparecerán en el selector principal de Modelo.";
+    }
+  } else if (auth.login_status === "running") {
+    elements.bedrockStatus.replaceChildren();
+    elements.bedrockStatus.appendChild(
+      document.createTextNode(`Inicia sesión con tu correo de AWS en la ventana del navegador (${region}). `),
+    );
+    if (auth.login_url) {
+      const link = document.createElement("a");
+      link.href = auth.login_url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.className = "oauth-login-link";
+      link.textContent = "Abrir página de acceso de AWS";
+      elements.bedrockStatus.appendChild(link);
+    }
+    if (elements.bedrockOauthConnect) {
+      elements.bedrockOauthConnect.textContent = "Esperando inicio de sesión…";
+      elements.bedrockOauthConnect.disabled = true;
+    }
+    if (elements.bedrockLogout) elements.bedrockLogout.hidden = true;
+    if (elements.bedrockModels) {
+      elements.bedrockModels.textContent = "Completa el acceso en AWS; MyKOS cargará los modelos automáticamente al terminar.";
+    }
+  } else {
+    elements.bedrockStatus.textContent = auth.error || "Amazon Bedrock todavía no está conectado en MyKOS.";
+    if (elements.bedrockOauthConnect) {
+      elements.bedrockOauthConnect.textContent = "Conectar con correo AWS";
+      elements.bedrockOauthConnect.disabled = false;
+    }
+    if (elements.bedrockLogout) elements.bedrockLogout.hidden = true;
+    if (elements.bedrockApiToggle) elements.bedrockApiToggle.hidden = false;
+    if (elements.bedrockModels) {
+      elements.bedrockModels.textContent = "Inicia sesión directamente con el correo de tu proyecto AWS (sin claves) o usa una clave ABSK….";
+    }
+  }
+}
+
 function renderNvidiaApiStatus() {
   if (!elements.nvidiaApiStatus) return;
   const models = state.models.filter((item) => item.provider === "nvidia_api");
@@ -3453,6 +3525,7 @@ function providerLabel(provider, models) {
     meta_ai_api: "Meta AI · API",
     grok_oauth: "Grok · xAI (OAuth)",
     grok_api: "Grok · xAI (API)",
+    bedrock_api: "Amazon Bedrock · AWS",
     openrouter: "OpenRouter",
   };
   return labels[provider] || models[0]?.provider_label || provider || "Proveedor";
@@ -4034,6 +4107,129 @@ elements.grokApiSave?.addEventListener("click", async () => {
     elements.grokApiSave.disabled = false;
   }
 });
+elements.bedrockOauthConnect?.addEventListener("click", async () => {
+  if (!elements.bedrockOauthConnect) return;
+  const connected = state.models.some((item) => item.provider === "bedrock_api" && item.auth_status === "autenticado");
+  if (connected) {
+    elements.bedrockRefresh?.click();
+    return;
+  }
+  const region = elements.bedrockRegion?.value || "eu-north-1";
+  elements.bedrockOauthConnect.disabled = true;
+  elements.bedrockStatus.textContent = `Abriendo inicio de sesión de AWS (${region}) en tu navegador…`;
+  try {
+    const res = await api("/api/providers/bedrock/connect", {
+      method: "POST",
+      body: JSON.stringify({ provider: "bedrock_api", aws_login: true, region }),
+    });
+    if (res?.login_url) {
+      elements.bedrockStatus.replaceChildren();
+      elements.bedrockStatus.appendChild(
+        document.createTextNode(`Completa el inicio de sesión con tu correo de AWS en el navegador (${region}). `),
+      );
+      const link = document.createElement("a");
+      link.href = res.login_url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.className = "oauth-login-link";
+      link.textContent = "Abrir enlace si no se abrió solo";
+      elements.bedrockStatus.appendChild(link);
+    }
+    await loadOAuthStatus();
+    startOAuthPoll(
+      "bedrock",
+      async () => {
+        await loadOAuthStatus();
+        const auth = state.oauth?.bedrock_api || state.oauthProviders.find((item) => item.id === "bedrock_api") || {};
+        if (auth.authenticated) {
+          await loadModels();
+          return false;
+        }
+        if (auth.login_status === "running") return true;
+        await loadModels();
+        elements.bedrockOauthConnect.disabled = false;
+        return false;
+      },
+      {
+        initialDelayMs: 2500,
+        intervalMs: 3000,
+        maxDurationMs: 180000,
+        onTimeout: () => {
+          elements.bedrockStatus.textContent = "El inicio de sesión en AWS ha expirado (3 min). Puedes volver a pulsarlo.";
+          elements.bedrockOauthConnect.disabled = false;
+        },
+      },
+    );
+  } catch (error) {
+    elements.bedrockStatus.textContent = error.message;
+    elements.bedrockOauthConnect.disabled = false;
+  }
+});
+
+elements.bedrockApiToggle?.addEventListener("click", () => {
+  if (!elements.bedrockKeyRow) return;
+  elements.bedrockKeyRow.hidden = !elements.bedrockKeyRow.hidden;
+  if (!elements.bedrockKeyRow.hidden) elements.bedrockApiKey?.focus();
+});
+
+elements.bedrockApiSave?.addEventListener("click", async () => {
+  const apiKey = elements.bedrockApiKey?.value?.trim() || "";
+  const region = elements.bedrockRegion?.value || "eu-north-1";
+  if (!apiKey) {
+    elements.bedrockStatus.textContent = "Introduce una clave de API de Amazon Bedrock (ABSK…).";
+    return;
+  }
+  elements.bedrockApiSave.disabled = true;
+  elements.bedrockStatus.textContent = `Validando clave con Amazon Bedrock (${region})…`;
+  try {
+    await api("/api/providers/bedrock/connect", {
+      method: "POST",
+      body: JSON.stringify({ provider: "bedrock_api", api_key: apiKey, region }),
+    });
+    if (elements.bedrockApiKey) elements.bedrockApiKey.value = "";
+    if (elements.bedrockKeyRow) elements.bedrockKeyRow.hidden = true;
+    await loadModels();
+    await loadOAuthStatus();
+  } catch (error) {
+    elements.bedrockStatus.textContent = error.message;
+  } finally {
+    elements.bedrockApiSave.disabled = false;
+  }
+});
+
+elements.bedrockLogout?.addEventListener("click", async () => {
+  if (!window.confirm("¿Desconectar Amazon Bedrock de MyKOS?")) return;
+  elements.bedrockLogout.disabled = true;
+  try {
+    await api("/api/providers/bedrock/logout", {
+      method: "POST",
+      body: JSON.stringify({ provider: "bedrock_api" }),
+    });
+    await loadModels();
+    await loadOAuthStatus();
+  } catch (error) {
+    elements.bedrockStatus.textContent = error.message;
+  } finally {
+    elements.bedrockLogout.disabled = false;
+  }
+});
+
+elements.bedrockRefresh?.addEventListener("click", async () => {
+  elements.bedrockRefresh.disabled = true;
+  try {
+    await api("/api/providers/bedrock/refresh", {
+      method: "POST",
+      body: JSON.stringify({ provider: "bedrock_api" }),
+    });
+    await loadModels();
+    await loadOAuthStatus();
+  } catch (error) {
+    elements.bedrockStatus.textContent = error.message;
+  } finally {
+    elements.bedrockRefresh.disabled = false;
+  }
+});
+
 elements.nvidiaApiConnect?.addEventListener("click", async () => {
   const connected = state.models.some((item) => item.provider === "nvidia_api" && item.auth_status === "autenticado");
   if (connected) {
@@ -4330,6 +4526,7 @@ async function loadModels() {
     syncModelGenerationControls();
     updateLocalEnginesStatus();
     renderBenchmarkResults();
+    renderBedrockStatus();
     renderNvidiaApiStatus();
     renderKimiApiStatus();
     renderGeminiApiStatus();

@@ -400,7 +400,7 @@ export function strataPayload(model, messages, conversationId, generation, toolS
     payload.tools = toolSchemas;
     payload.tool_choice = "auto";
   }
-  payload.stop = ["<|endoftext|>", "<|user|>", "<|assistant|>", "<|observation|>", "<|im_end|>"];
+  payload.stop = ["<|user|>", "<|assistant|>", "<|observation|>", "<|im_end|>"];
   return payload;
 }
 
@@ -427,7 +427,7 @@ export function llamaPayload(messages, conversationId, generation, toolSchemas, 
     payload.tools = toolSchemas;
     payload.tool_choice = "auto";
   }
-  payload.stop = ["<|endoftext|>", "<|user|>", "<|assistant|>", "<|observation|>", "<|im_end|>"];
+  payload.stop = ["<|user|>", "<|assistant|>", "<|observation|>", "<|im_end|>"];
   return payload;
 }
 

@@ -164,6 +164,37 @@
         <div id="grok-models" class="panel-help"></div>
       </section>
 
+      <section class="panel-section oauth-manager bedrock-card">
+        <div class="section-heading">
+          <span>Amazon Bedrock · AWS (Correo / API)</span>
+          <button id="bedrock-refresh" class="text-button" type="button">Actualizar</button>
+        </div>
+        <div id="bedrock-status" class="panel-help">Comprobando sesión de Amazon Bedrock…</div>
+        <div class="provider-key-row" style="margin-top:6px;margin-bottom:6px;">
+          <label for="bedrock-region">Región del proyecto AWS</label>
+          <select id="bedrock-region">
+            <option value="eu-north-1" selected>eu-north-1 · Europa (Estocolmo)</option>
+            <option value="eu-central-1">eu-central-1 · Europa (Fráncfort)</option>
+            <option value="eu-west-1">eu-west-1 · Europa (Irlanda)</option>
+            <option value="eu-west-3">eu-west-3 · Europa (París)</option>
+            <option value="us-east-1">us-east-1 · EE. UU. Este (N. Virginia)</option>
+            <option value="us-west-2">us-west-2 · EE. UU. Oeste (Oregón)</option>
+          </select>
+        </div>
+        <div class="auth-actions">
+          <button id="bedrock-oauth-connect" class="ollama-action-button" type="button">Conectar con correo AWS</button>
+          <button id="bedrock-api-toggle" class="text-button" type="button">Usar clave API</button>
+          <button id="bedrock-logout" class="text-button" type="button" hidden>Desconectar</button>
+          <a class="oauth-login-link" href="https://console.aws.amazon.com/bedrock/" target="_blank" rel="noopener noreferrer">Consola Bedrock</a>
+        </div>
+        <div id="bedrock-key-row" class="provider-key-row" hidden>
+          <label for="bedrock-api-key">Clave de API de Amazon Bedrock (ABSK…)</label>
+          <input id="bedrock-api-key" type="password" autocomplete="off" placeholder="ABSK…">
+          <button id="bedrock-api-save" class="ollama-action-button" type="button">Validar y guardar</button>
+        </div>
+        <div id="bedrock-models" class="panel-help"></div>
+      </section>
+
       <section class="panel-section provider-manager nvidia-api-card">
         <div class="section-heading">
           <span>NVIDIA NIM · API</span>

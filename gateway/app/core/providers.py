@@ -8,6 +8,7 @@ from typing import Any
 
 from anthropic_api import anthropic_auth_status, anthropic_model_catalog, clear_anthropic_api_key
 from antigravity_cli import antigravity_auth_status, antigravity_model_catalog, disable_antigravity
+from bedrock import bedrock_auth_status, bedrock_models, clear_bedrock_api_key, get_bedrock_region, is_bedrock_chat_model
 from qwen_cli import disable_qwen, qwen_auth_status, qwen_model_catalog
 from gemini import clear_gemini_api_key, gemini_auth_status, gemini_models
 from grok import clear_grok_credentials, grok_auth_status, grok_models, start_grok_oauth
@@ -56,6 +57,10 @@ GROK_MODEL_CACHE_SECONDS = 60.0
 ANTHROPIC_LOCK = threading.RLock()
 ANTHROPIC_MODEL_CACHE: dict[str, Any] = {'checked_at': 0.0, 'models': [], 'authenticated': False, 'error': ''}
 ANTHROPIC_MODEL_CACHE_SECONDS = 60
+
+BEDROCK_LOCK = threading.RLock()
+BEDROCK_MODEL_CACHE: dict[str, Any] = {'checked_at': 0.0, 'models': [], 'authenticated': False, 'error': ''}
+BEDROCK_MODEL_CACHE_SECONDS = 60
 
 ANTIGRAVITY_LOCK = threading.RLock()
 
@@ -351,9 +356,10 @@ def mistral_model_catalog(force: bool = False) -> tuple[list[dict[str, Any]], bo
                 if not is_mistral_chat_model(row):
                     continue
                 model_id = str(row.get("id", "")).strip()
-                caps = row.get("capabilities") or {}
+                caps = row.get("capabilities") if isinstance(row.get("capabilities"), dict) else {}
+                params = row.get("parameters") if isinstance(row.get("parameters"), dict) else {}
                 has_vision = bool(caps.get("vision"))
-                has_reasoning = bool(caps.get("reasoning"))
+                has_reasoning = bool(caps.get("reasoning") or params.get("reasoning"))
                 has_tools = bool(caps.get("function_calling", True))
                 caps_list = ["chat", "completion"]
                 if has_vision:
@@ -365,7 +371,7 @@ def mistral_model_catalog(force: bool = False) -> tuple[list[dict[str, Any]], bo
                 context_len = int(row.get("max_context_length") or 128000)
                 models.append({
                     "name": f"mistral/{model_id}",
-                    "label": f"{model_id} (Mistral · Vibe)",
+                    "label": f"{str(row.get('label') or model_id).replace(' (Mistral Hosted)', '')} (Mistral · Vibe)",
                     "provider": "mistral_api",
                     "provider_label": "Mistral · Vibe",
                     "size": 0,
@@ -607,6 +613,102 @@ def logout_openrouter() -> dict[str, Any]:
         OPENROUTER_MODEL_CACHE.clear()
         OPENROUTER_MODEL_CACHE.update(checked_at=0.0, models=[], authenticated=False, error="")
     return result
+
+
+def bedrock_model_catalog(force: bool = False) -> tuple[list[dict[str, Any]], bool, str]:
+    now = time.monotonic()
+    with BEDROCK_LOCK:
+        cached_models = BEDROCK_MODEL_CACHE.get("models") or []
+        if (
+            not force
+            and cached_models
+            and now - float(BEDROCK_MODEL_CACHE.get("checked_at", 0.0)) < BEDROCK_MODEL_CACHE_SECONDS
+        ):
+            return (
+                list(cached_models),
+                bool(BEDROCK_MODEL_CACHE.get("authenticated")),
+                str(BEDROCK_MODEL_CACHE.get("error", "")),
+            )
+        try:
+            auth = bedrock_auth_status()
+            if not auth.get("authenticated"):
+                err = str(auth.get("error", ""))
+                BEDROCK_MODEL_CACHE.update(checked_at=now, models=[], authenticated=False, error=err)
+                return [], False, err
+            region = str(auth.get("region") or get_bedrock_region() or "eu-north-1")
+            rows = bedrock_models(force=force)
+            models: list[dict[str, Any]] = []
+            for row in rows:
+                if not is_bedrock_chat_model(row):
+                    continue
+                model_id = str(row.get("id") or "").strip()
+                if not model_id:
+                    continue
+                vision = bool(row.get("vision_capable"))
+                thinking = bool(row.get("thinking_capable"))
+                caps = ["chat", "completion", "tools"]
+                if vision:
+                    caps.append("vision")
+                if thinking:
+                    caps.append("thinking")
+                auth_method_label = str(auth.get("auth_method") or f"Cuenta AWS ({region})")
+                models.append(
+                    {
+                        "name": f"bedrock/{model_id}",
+                        "label": str(row.get("label") or model_id),
+                        "provider": "bedrock_api",
+                        "provider_label": f"Amazon Bedrock · {region}",
+                        "size": 0,
+                        "parameter_size": "",
+                        "family": str(row.get("family") or "Amazon Bedrock"),
+                        "quantization": "",
+                        "modified_at": "",
+                        "capabilities": caps,
+                        "chat_capable": True,
+                        "vision_capable": vision,
+                        "thinking_capable": thinking,
+                        "tools_capable": True,
+                        "context_length": int(row.get("context_length") or 128_000),
+                        "remote": True,
+                        "remote_host": f"bedrock-runtime.{region}.amazonaws.com",
+                        "benchmark_capable": False,
+                        "auth_method": auth_method_label,
+                        "auth_status": "autenticado",
+                        "auth_error": "",
+                    }
+                )
+            BEDROCK_MODEL_CACHE.update(checked_at=now, models=models, authenticated=True, error="")
+            return models, True, ""
+        except (RuntimeError, ValueError, TypeError) as error:
+            err = str(error)
+            if "rechazó" in err or "HTTP 401" in err or "HTTP 403" in err:
+                BEDROCK_MODEL_CACHE.update(checked_at=now, models=[], authenticated=False, error=err)
+                return [], False, err
+            cached = list(BEDROCK_MODEL_CACHE.get("models") or [])
+            BEDROCK_MODEL_CACHE.update(checked_at=now, error=err)
+            return cached, bool(BEDROCK_MODEL_CACHE.get("authenticated")), err
+
+
+def refresh_bedrock_models() -> dict[str, Any]:
+    models, authenticated, error = bedrock_model_catalog(force=True)
+    if error and not models:
+        raise RuntimeError(error)
+    return {
+        "ok": True,
+        "provider": "bedrock_api",
+        "region": get_bedrock_region(),
+        "authenticated": authenticated,
+        "models": len(models),
+        "error": error,
+    }
+
+
+def _logout_bedrock() -> dict[str, Any]:
+    clear_bedrock_api_key()
+    with BEDROCK_LOCK:
+        BEDROCK_MODEL_CACHE.clear()
+        BEDROCK_MODEL_CACHE.update(checked_at=0.0, models=[], authenticated=False, error="")
+    return {"ok": True, "provider": "bedrock_api", "status": "logged_out"}
 
 
 

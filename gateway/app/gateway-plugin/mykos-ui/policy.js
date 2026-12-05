@@ -370,6 +370,26 @@ export const POLICY_TABLE = [
     body: "json", maxBytes: 2 * 1024, limits: { concurrent: 1, perMinute: 12 },
     fields: { provider: { type: "string", enum: ["meta", "meta_ai", "meta_ai_api", "meta_ai_oauth"], max: 64 } },
   },
+  {
+    method: "POST", path: "/api/providers/bedrock/connect", group: "credentials",
+    body: "json", maxBytes: 2 * 1024, limits: { concurrent: 1, perMinute: 6 },
+    fields: {
+      provider: { type: "string", enum: ["bedrock", "bedrock_api"], max: 64 },
+      api_key: { type: "string", pattern: OPAQUE_RE, max: 400, secret: true },
+      region: { type: "string", pattern: /^[a-z]{2}(?:-[a-z]+)+-\d+$/, max: 32 },
+      aws_login: { type: "boolean" },
+    },
+  },
+  {
+    method: "POST", path: "/api/providers/bedrock/logout", group: "credentials",
+    body: "json", maxBytes: 2 * 1024, limits: { concurrent: 1, perMinute: 6 },
+    fields: { provider: { type: "string", enum: ["bedrock", "bedrock_api"], max: 64 } },
+  },
+  {
+    method: "POST", path: "/api/providers/bedrock/refresh", group: "credentials",
+    body: "json", maxBytes: 2 * 1024, limits: { concurrent: 1, perMinute: 12 },
+    fields: { provider: { type: "string", enum: ["bedrock", "bedrock_api"], max: 64 } },
+  },
 
   // Subidas: el cuerpo puede llegar a 32 MB, así que el Gateway no lo lee; decide por cabeceras.
   {

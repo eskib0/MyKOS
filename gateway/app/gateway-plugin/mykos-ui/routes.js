@@ -133,6 +133,9 @@ export const ROUTE_TABLE = [
   { method: "POST", pattern: "/api/providers/meta/connect", domain: "providers", action: "connect-meta", risk: "sensitive", owner: "gateway" },
   { method: "POST", pattern: "/api/providers/meta/logout", domain: "providers", action: "logout-meta", risk: "sensitive", owner: "gateway" },
   { method: "POST", pattern: "/api/providers/meta/refresh", domain: "providers", action: "refresh-meta", risk: "sensitive", owner: "gateway" },
+  { method: "POST", pattern: "/api/providers/bedrock/connect", domain: "providers", action: "connect-bedrock", risk: "sensitive", owner: "gateway" },
+  { method: "POST", pattern: "/api/providers/bedrock/logout", domain: "providers", action: "logout-bedrock", risk: "sensitive", owner: "gateway" },
+  { method: "POST", pattern: "/api/providers/bedrock/refresh", domain: "providers", action: "refresh-bedrock", risk: "sensitive", owner: "gateway" },
 
   // Automatizaciones, subagentes, nodos y medios
   { method: "GET", pattern: "/api/automations", domain: "automations", action: "list", risk: "read", owner: "gateway" },

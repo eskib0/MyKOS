@@ -54,6 +54,15 @@ from anthropic_api import (
     validate_anthropic_api_key,
     ANTHROPIC_MODELS,
 )
+from bedrock import (
+    bedrock_auth_status,
+    bedrock_chat_completion,
+    clear_bedrock_api_key,
+    get_bedrock_region,
+    save_bedrock_api_key,
+    start_bedrock_aws_login,
+    validate_bedrock_api_key,
+)
 from antigravity_cli import (
     antigravity_auth_status,
     antigravity_model_catalog,
@@ -358,6 +367,9 @@ GATEWAY_DECISION_ROUTES = {
     ("POST", "/api/providers/meta/connect"),
     ("POST", "/api/providers/meta/logout"),
     ("POST", "/api/providers/meta/refresh"),
+    ("POST", "/api/providers/bedrock/connect"),
+    ("POST", "/api/providers/bedrock/logout"),
+    ("POST", "/api/providers/bedrock/refresh"),
     ("POST", "/api/uploads"),
     ("POST", "/api/nodes/heartbeat"),
     ("GET", "/api/swarm/status"),
@@ -1478,6 +1490,8 @@ def controller_execute_remote_model(
 
 
 def controller_execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
+    if name in {"swarm_post", "swarm_add_worker", "swarm_kill"} and swarm_engine.get_current_worker():
+        return execute_tool(name, arguments)
     if MYKOS_GATEWAY_ENABLED and MYKOS_CONTROL_TOKEN:
         return mykos_gateway_control_request(
             "tool",
@@ -1771,6 +1785,7 @@ def model_summary(model: dict[str, Any]) -> dict[str, Any]:
 from core.providers import (
     gemini_model_catalog,
     grok_model_catalog,
+    bedrock_model_catalog,
     kimi_model_catalog,
     logout_meta_ai,
     logout_openrouter,
@@ -1780,6 +1795,7 @@ from core.providers import (
     openrouter_model_catalog,
     refresh_anthropic_models,
     refresh_antigravity_models,
+    refresh_bedrock_models,
     refresh_qwen_models,
     refresh_gemini_models,
     refresh_grok_models,
@@ -1793,6 +1809,7 @@ from core.providers import (
     start_openrouter_login,
     _logout_anthropic,
     _logout_antigravity,
+    _logout_bedrock,
     _logout_qwen,
     _logout_gemini,
     _logout_grok,
@@ -1801,6 +1818,8 @@ from core.providers import (
     _logout_nvidia,
     ANTHROPIC_LOCK,
     ANTHROPIC_MODEL_CACHE,
+    BEDROCK_LOCK,
+    BEDROCK_MODEL_CACHE,
     GEMINI_LOCK,
     GEMINI_MODEL_CACHE,
     GROK_LOCK,
@@ -1866,6 +1885,8 @@ def get_model_catalog() -> tuple[list[dict[str, Any]], str]:
     models.extend(meta_ai_catalog)
     grok_catalog, _grok_authenticated, _grok_error = grok_model_catalog()
     models.extend(grok_catalog)
+    bedrock_catalog, _bedrock_authenticated, _bedrock_error = bedrock_model_catalog()
+    models.extend(bedrock_catalog)
     return models, ollama_error
 
 
@@ -2031,6 +2052,8 @@ def system_prompt_for_model(selected_model: dict[str, Any]) -> str:
             provider = "strata"
         elif model_name.startswith("openrouter/"):
             provider = "openrouter"
+        elif model_name.startswith("bedrock/"):
+            provider = "bedrock_api"
         elif model_name.startswith("nvidia/"):
             provider = "nvidia_api"
         elif model_name.startswith("kimi/"):
@@ -2091,6 +2114,12 @@ def system_prompt_for_model(selected_model: dict[str, Any]) -> str:
         processing_scope = "remoto a través de OpenRouter mediante OAuth propio de MyKOS"
         provider_note = (
             "La petición se envía directamente al endpoint oficial de OpenRouter. "
+            "Las herramientas de MyKOS se solicitan mediante el protocolo JSON controlado por el servidor."
+        )
+    elif provider == "bedrock_api":
+        processing_scope = f"remoto a través de Amazon Bedrock ({get_bedrock_region()}) con tu cuenta AWS"
+        provider_note = (
+            "La petición se envía directamente al endpoint regional oficial de Amazon Bedrock. "
             "Las herramientas de MyKOS se solicitan mediante el protocolo JSON controlado por el servidor."
         )
     elif provider == "nvidia_api":
@@ -2194,6 +2223,7 @@ JSON_TOOL_PROTOCOL_PROVIDERS = {
     "meta_ai_api",
     "grok_oauth",
     "grok_api",
+    "bedrock_api",
 }
 
 
@@ -2586,7 +2616,8 @@ def run_openai_until_result(
             choices = data.get("choices", [])
             if not choices:
                 raise RuntimeError("OpenAI no devolvió texto.")
-            return str(choices[0].get("message", {}).get("content", ""))
+            raw_msg_content = choices[0].get("message", {}).get("content")
+            return "" if raw_msg_content is None else str(raw_msg_content)
 
         return _run_openai_json_tool_loop(
             model,
@@ -2896,6 +2927,24 @@ def run_openrouter_until_result(
     temperature = {"precise": 0.2, "balanced": 0.5, "creative": 0.8}.get(creativity, 0.2)
     model_id = model.removeprefix("openrouter/")
 
+    def _extract_or_text(result: dict[str, Any]) -> tuple[str, str, bool]:
+        choices = result.get("choices") if isinstance(result.get("choices"), list) else []
+        first = choices[0] if choices and isinstance(choices[0], dict) else {}
+        finish_reason = str(first.get("finish_reason") or "").strip().casefold()
+        response_message = first.get("message") if isinstance(first.get("message"), dict) else {}
+        raw_content = response_message.get("content")
+        if raw_content is None:
+            text = ""
+        elif isinstance(raw_content, list):
+            text = "".join(
+                str(part.get("text") or "") if isinstance(part, dict) else str(part or "")
+                for part in raw_content
+            )
+        else:
+            text = str(raw_content)
+        has_reasoning = bool(response_message.get("reasoning") or response_message.get("reasoning_content"))
+        return text.strip(), finish_reason, has_reasoning
+
     def _complete(req_messages: list[dict[str, Any]]) -> str:
         result = openrouter_api_json(
             "chat/completions",
@@ -2909,13 +2958,23 @@ def run_openrouter_until_result(
                 "stream": False,
             },
         )
-        choices = result.get("choices") if isinstance(result.get("choices"), list) else []
-        first = choices[0] if choices and isinstance(choices[0], dict) else {}
-        response_message = first.get("message") if isinstance(first.get("message"), dict) else {}
-        content = response_message.get("content", "")
-        if isinstance(content, list):
-            content = "".join(str(part.get("text", "")) if isinstance(part, dict) else str(part) for part in content)
-        content = str(content).strip()
+        content, finish_reason, has_reasoning = _extract_or_text(result)
+        if not content and (finish_reason == "length" or has_reasoning):
+            retry_result = openrouter_api_json(
+                "chat/completions",
+                method="POST",
+                timeout=OPENROUTER_REQUEST_TIMEOUT_SECONDS,
+                payload={
+                    "model": model_id,
+                    "messages": req_messages,
+                    "max_tokens": max(8192, min(16384, max_tokens * 2)),
+                    "temperature": temperature,
+                    "reasoning": {"effort": "low"},
+                    "stream": False,
+                },
+            )
+            content, _, _ = _extract_or_text(retry_result)
+            result = retry_result
         if not content:
             raise RuntimeError(str(result.get("error") or "OpenRouter no devolvió texto."))
         return content
@@ -3137,6 +3196,42 @@ def run_qwen_until_result(
         "duration_seconds": dur_sec,
         "telemetry": telemetry,
     }
+
+
+def run_bedrock_until_result(
+    model: str,
+    messages: list[dict[str, Any]],
+    conversation_id: str,
+    supports_vision: bool = False,
+    generation: dict[str, Any] | None = None,
+    activity_id: str | None = None,
+    permission_mode: str = "supervisado",
+) -> dict[str, Any]:
+    if not model.startswith("bedrock/"):
+        raise RuntimeError(f"Modelo Amazon Bedrock no reconocido: {model}")
+    generation = generation if isinstance(generation, dict) else {}
+    speed = str(generation.get("speed", "balanced")).strip().casefold()
+    max_tokens = {"fast": 2048, "balanced": 4096, "quality": 6144, "full": 8192}.get(speed, 4096)
+    creativity = str(generation.get("creativity", "precise")).strip().casefold()
+    temperature = {"precise": 0.2, "balanced": 0.5, "creative": 0.8}.get(creativity, 0.2)
+    return _run_openai_json_tool_loop(
+        model,
+        "bedrock_api",
+        "Amazon Bedrock",
+        f"{model} · Amazon Bedrock ({get_bedrock_region()}) en MyKOS.",
+        messages,
+        conversation_id,
+        lambda req_messages: bedrock_chat_completion(
+            model,
+            req_messages,
+            max_tokens=max_tokens,
+            temperature=temperature,
+        ),
+        supports_vision=supports_vision or has_message_images(messages),
+        generation=generation,
+        activity_id=activity_id,
+        permission_mode=permission_mode,
+    )
 
 
 def run_nvidia_until_result(
@@ -3728,6 +3823,7 @@ def run_model_until_result(
         or model.startswith("qwen-cli/")
         or model.startswith("meta-ai/")
         or model.startswith("nvidia/")
+        or model.startswith("bedrock/")
         or model.startswith("kimi/")
         or model.startswith("gemini/")
         or model.startswith("mistral/")
@@ -3801,6 +3897,16 @@ def run_model_until_result(
         )
     if model.startswith("nvidia/"):
         return run_nvidia_until_result(
+            model,
+            messages,
+            conversation_id,
+            supports_vision=supports_vision,
+            generation=generation,
+            activity_id=activity_id,
+            permission_mode=permission_mode,
+        )
+    if model.startswith("bedrock/"):
+        return run_bedrock_until_result(
             model,
             messages,
             conversation_id,
@@ -4511,6 +4617,7 @@ class MyKOSHandler(BaseHTTPRequestHandler):
                 providers.append({"id": "antigravity_cli", "label": "Antigravity · CLI", **antigravity_auth_status()})
                 providers.append({"id": "qwen_cli", "label": "Qwen Code · CLI", **qwen_auth_status()})
                 providers.append({"id": "grok_oauth", "label": "Grok · xAI (OAuth / API)", **grok_auth_status()})
+                providers.append({"id": "bedrock_api", "label": "Amazon Bedrock · AWS", **bedrock_auth_status()})
                 self.send_json(status)
                 return
             if path == "/mykos-control/gemini-live/token":
@@ -4626,6 +4733,7 @@ class MyKOSHandler(BaseHTTPRequestHandler):
                 "/mykos-control/providers/openai/refresh",
                 "/mykos-control/providers/openrouter/refresh",
                 "/mykos-control/providers/meta/refresh",
+                "/mykos-control/providers/bedrock/refresh",
             }:
                 token = self.headers.get("X-MyKOS-Control-Token", "").strip()
                 if not (MYKOS_CONTROL_TOKEN and hmac.compare_digest(token.encode("utf-8"), MYKOS_CONTROL_TOKEN.encode("utf-8"))):
@@ -4660,6 +4768,8 @@ class MyKOSHandler(BaseHTTPRequestHandler):
                         res = refresh_openrouter_models()
                     elif provider == "meta":
                         res = refresh_meta_ai_models()
+                    elif provider == "bedrock":
+                        res = refresh_bedrock_models()
                     elif provider == "qwen":
                         res = refresh_qwen_models()
                     else:
@@ -4685,6 +4795,7 @@ class MyKOSHandler(BaseHTTPRequestHandler):
                 "/mykos-control/providers/openai/logout",
                 "/mykos-control/providers/openrouter/logout",
                 "/mykos-control/providers/meta/logout",
+                "/mykos-control/providers/bedrock/logout",
             }:
                 token = self.headers.get("X-MyKOS-Control-Token", "").strip()
                 if not (MYKOS_CONTROL_TOKEN and hmac.compare_digest(token.encode("utf-8"), MYKOS_CONTROL_TOKEN.encode("utf-8"))):
@@ -4710,6 +4821,7 @@ class MyKOSHandler(BaseHTTPRequestHandler):
                     "/mykos-control/providers/qwen/logout": ({"qwen", "qwen_cli"}, lambda: _logout_qwen()),
                     "/mykos-control/oauth/grok/logout": ({"grok", "grok_oauth", "grok_api"}, lambda: _logout_grok()),
                     "/mykos-control/providers/grok/logout": ({"grok", "grok_oauth", "grok_api"}, lambda: _logout_grok()),
+                    "/mykos-control/providers/bedrock/logout": ({"bedrock", "bedrock_api"}, lambda: _logout_bedrock()),
                 }
                 accepted, action = actions[path]
                 if sent_provider and sent_provider not in accepted:
@@ -5005,6 +5117,7 @@ class MyKOSHandler(BaseHTTPRequestHandler):
                 "/mykos-control/providers/openai/connect",
                 "/mykos-control/providers/openrouter/connect",
                 "/mykos-control/providers/meta/connect",
+                "/mykos-control/providers/bedrock/connect",
             }:
                 token = self.headers.get("X-MyKOS-Control-Token", "").strip()
                 if not (MYKOS_CONTROL_TOKEN and hmac.compare_digest(token.encode("utf-8"), MYKOS_CONTROL_TOKEN.encode("utf-8"))):
@@ -5035,6 +5148,15 @@ class MyKOSHandler(BaseHTTPRequestHandler):
                     rows = mistral_models()
                     self.send_json({"ok": True, "provider": "mistral_api", "authenticated": True, "models": len(rows)})
                     return
+                if provider == "bedrock" and payload.get("aws_login"):
+                    region_arg = str(payload.get("region") or "").strip() or None
+                    open_browser = payload.get("open_browser", True) is not False
+                    res = start_bedrock_aws_login(region=region_arg, open_browser=open_browser)
+                    with BEDROCK_LOCK:
+                        BEDROCK_MODEL_CACHE.clear()
+                        BEDROCK_MODEL_CACHE.update(checked_at=0.0, models=[], authenticated=False, error="")
+                    self.send_json(res)
+                    return
                 api_key = str(payload.get("api_key", "")).strip()
                 if not api_key:
                     provider_names = {
@@ -5047,8 +5169,18 @@ class MyKOSHandler(BaseHTTPRequestHandler):
                         "openai": "OpenAI",
                         "openrouter": "OpenRouter",
                         "meta": "Meta Model API",
+                        "bedrock": "Amazon Bedrock",
                     }
                     raise ApiError(f"Introduce una clave personal de {provider_names.get(provider, provider)}.")
+                if provider == "bedrock":
+                    region_arg = str(payload.get("region") or "").strip() or None
+                    rows = validate_bedrock_api_key(api_key, region=region_arg)
+                    save_bedrock_api_key(api_key, region=region_arg)
+                    with BEDROCK_LOCK:
+                        BEDROCK_MODEL_CACHE.clear()
+                        BEDROCK_MODEL_CACHE.update(checked_at=0.0, models=[], authenticated=False, error="")
+                    self.send_json({"ok": True, "provider": "bedrock_api", "region": get_bedrock_region(), "authenticated": True, "models": len(rows)})
+                    return
                 if provider == "nvidia":
                     rows = validate_nvidia_api_key(api_key)
                     save_nvidia_api_key(api_key)

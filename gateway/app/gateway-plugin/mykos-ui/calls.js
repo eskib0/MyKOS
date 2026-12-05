@@ -19,6 +19,7 @@ function providerFor(model) {
   if (value.startsWith("openrouter/")) return "openrouter";
   if (value.startsWith("meta-ai/")) return "meta_ai_oauth";
   if (value.startsWith("nvidia/")) return "nvidia_api";
+  if (value.startsWith("bedrock/")) return "bedrock_api";
   if (value.startsWith("kimi/")) return "kimi_api";
   if (value.startsWith("gemini/")) return "gemini_api";
   if (value.startsWith("mistral/")) return "mistral_api";
