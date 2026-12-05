@@ -1009,7 +1009,7 @@ export async function runChatLoop(input, deps) {
           label: "Esperando tu aprobación…",
           detail: `El modelo propone la herramienta «${toolName}». Revisa la acción en el panel.`,
         });
-        sensitiveCalls.push([toolName, args]);
+        sensitiveCalls.push([toolName, args, callId]);
         continue;
       }
 
@@ -1051,22 +1051,26 @@ export async function runChatLoop(input, deps) {
         requires_approval: true,
         error: "Solo se permite una acción sensible por petición. Solicita una sola escritura o un solo comando y espera la aprobación.",
       };
-      for (const [toolName] of sensitiveCalls) {
+      for (const [toolName, , sCallId] of sensitiveCalls) {
         toolNames.push(toolName);
-        messages.push(toolMessageForResult(errorResult, ctx.supportsVision, toolName));
+        const msg = toolMessageForResult(errorResult, ctx.supportsVision, toolName);
+        if (ctx.isOpenAiFormat && sCallId) msg.tool_call_id = sCallId;
+        messages.push(msg);
       }
       continue;
     }
 
     if (sensitiveCalls.length === 1) {
-      const [toolName, args] = sensitiveCalls[0];
+      const [toolName, args, sCallId] = sensitiveCalls[0];
       toolNames.push(toolName);
       if (toolName === "save_research_note" && !researchSourcesAreVerified(args, [...sourceCards, ...sourceCardsFromMessages(messages)])) {
-        messages.push(toolMessageForResult({
+        const msg = toolMessageForResult({
           ok: false,
           requires_approval: true,
           error: "No se puede preparar la ficha todavía: primero debes usar web_search o web_fetch y citar únicamente las URLs que esas herramientas hayan devuelto.",
-        }, ctx.supportsVision, toolName));
+        }, ctx.supportsVision, toolName);
+        if (ctx.isOpenAiFormat && sCallId) msg.tool_call_id = sCallId;
+        messages.push(msg);
         continue;
       }
       const pending = await createPendingApproval(deps, ctx, messages, toolName, args);
@@ -1080,7 +1084,9 @@ export async function runChatLoop(input, deps) {
           ...snapshot(messages, generation),
         };
       }
-      messages.push(toolMessageForResult(pending, ctx.supportsVision, toolName));
+      const msg = toolMessageForResult(pending, ctx.supportsVision, toolName);
+      if (ctx.isOpenAiFormat && sCallId) msg.tool_call_id = sCallId;
+      messages.push(msg);
     }
   }
   throw new Error("El modelo no terminó dentro del límite de rondas.");

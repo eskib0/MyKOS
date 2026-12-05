@@ -117,9 +117,15 @@ export function allowedModes(descriptor) {
     "delete_reminder", "spawn_subagent", "git_branch", "git_remote_fetch",
     "git_remote_pull", "git_remote_push", "text_to_speech", "generate_image", "generate_video", "pair_node", "revoke_node", "rea_call_tool",
   ]).has(operation)) return ["once"];
-  // Los archivos de código e infraestructura del propio Gateway nunca se auto-conceden de forma permanente
+  // Los archivos del propio repositorio/Gateway MyKOS nunca se auto-conceden de forma permanente;
+  // en proyectos del usuario fuera de "mykos" (ej. "workspace") sí se permite modo "permanent" en Acceso total.
   if (category === "filesystem" || ["write_file", "edit_file"].includes(operation)) {
-    if (root === "mykos" || resource.startsWith("mykos/") || path.startsWith("gateway/") || path.startsWith("static/") || path.startsWith("apps/") || /\.(html|js|mjs|py|sh)$/i.test(path || resource)) {
+    const isMykosCore =
+      root === "mykos"
+      || resource.startsWith("mykos/")
+      || (!root && (path.startsWith("gateway/") || path.startsWith("static/") || path.startsWith("apps/")))
+      || path.startsWith("gateway/app/");
+    if (isMykosCore) {
       return ["once"];
     }
   }

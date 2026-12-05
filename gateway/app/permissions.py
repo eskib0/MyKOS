@@ -160,9 +160,16 @@ def allowed_modes(descriptor: dict[str, Any]) -> list[str]:
         "rea_call_tool",
     }:
         return ["once"]
-    # Los archivos de código e infraestructura del propio Gateway nunca se auto-conceden de forma permanente
+    # Los archivos del propio repositorio/Gateway MyKOS nunca se auto-conceden de forma permanente;
+    # en proyectos del usuario fuera de "mykos" (ej. "workspace") sí se permite modo "permanent" en Acceso total.
     if category == "filesystem" or operation in {"write_file", "edit_file"}:
-        if root == "mykos" or resource.startswith("mykos/") or path.startswith(("gateway/", "static/", "apps/")) or re.search(r"\.(html|js|mjs|py|sh)$", path or resource, re.IGNORECASE):
+        is_mykos_core = (
+            root == "mykos"
+            or resource.startswith("mykos/")
+            or (not root and path.startswith(("gateway/", "static/", "apps/")))
+            or path.startswith("gateway/app/")
+        )
+        if is_mykos_core:
             return ["once"]
     return ["once", "permanent"]
 

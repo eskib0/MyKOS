@@ -132,6 +132,39 @@ class TestHardeningQueue(unittest.TestCase):
         parsed3 = parse_gemini_response(raw_unknown)
         self.assertEqual(parsed3, {"kind": "answer", "content": "Hola"})
 
+    def test_local_permissions_parity_between_js_and_python(self) -> None:
+        """JS (permissions.js) y Python (permissions.py) deben coincidir en allowedModes y proteger solo el núcleo MyKOS."""
+        import sys
+        app_dir = str(ROOT / "gateway" / "app")
+        if app_dir not in sys.path:
+            sys.path.insert(0, app_dir)
+        import permissions as py_perms
+
+        cases = [
+            ("write_project_file", {"kind": "write_file", "root": "mykos", "path": "server.py"}, ["once"]),
+            ("edit_project_file", {"kind": "edit_file", "root": "mykos", "path": "gateway/app/static/app.js"}, ["once"]),
+            ("run_powershell", {"kind": "run_powershell", "cwd_root": "workspace", "cwd_path": ".", "command": "ls"}, ["once"]),
+            ("write_project_file", {"kind": "write_file", "root": "workspace", "path": "mi_app/server.py"}, ["once", "permanent"]),
+            ("write_project_file", {"kind": "write_file", "root": "workspace", "path": "mi_app/static/app.js"}, ["once", "permanent"]),
+            ("write_project_file", {"kind": "write_file", "root": "workspace", "path": "mi_app/index.html"}, ["once", "permanent"]),
+        ]
+        script = (
+            f"import {{ permissionDescriptor, allowedModes }} from {json.dumps(PERMISSIONS_JS.as_uri())};"
+            f"const cases = {json.dumps([[t, a] for t, a, _ in cases])};"
+            "console.log(JSON.stringify(cases.map(([t, a]) => allowedModes(permissionDescriptor(t, a)))));"
+        )
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", script],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        js_results = json.loads(proc.stdout.strip())
+        for idx, (tool_name, action, expected) in enumerate(cases):
+            py_res = py_perms.allowed_modes(py_perms.permission_descriptor(tool_name, action))
+            js_res = js_results[idx]
+            self.assertEqual(py_res, expected, f"Python mismatch en {tool_name} {action}")
+            self.assertEqual(js_res, expected, f"JS mismatch en {tool_name} {action}")
+
 
 if __name__ == "__main__":
     unittest.main()
