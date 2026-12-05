@@ -46,6 +46,48 @@ class TestHardeningQueue(unittest.TestCase):
                     mode = stat.S_IMODE(path.stat().st_mode)
                     self.assertEqual(mode, 0o600, f"Permisos esperados 0600 en {path}, obtenido {oct(mode)}")
 
+    def _run_audit_writes(self, journal: Path, count: int, max_bytes: int) -> list[int]:
+        """Escribe `count` entradas y devuelve los idx conservados (activo + rotados), de antiguo a nuevo."""
+        script = (
+            f"import {{ controlAudit }} from {json.dumps(HTTP_HELPERS_JS.as_uri())};"
+            f"const f = {json.dumps(str(journal))};"
+            f"for (let i = 0; i < {count}; i++) controlAudit(f, {{ idx: i, pad: 'x'.repeat(80) }}, {max_bytes});"
+        )
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", script],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        kept: list[int] = []
+        # .5 (más antiguo) ... .1 (más reciente) y por último el activo
+        for suffix in (".5", ".4", ".3", ".2", ".1", ""):
+            path = Path(f"{journal}{suffix}")
+            if not path.is_file():
+                continue
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, f"permisos de {path}")
+            kept.extend(json.loads(ln)["idx"] for ln in path.read_text("utf-8").splitlines() if ln.strip())
+        return kept
+
+    def test_control_audit_rotation_does_not_lose_entries_within_capacity(self) -> None:
+        """Regresión: la rotación no debe pisar generaciones previas (antes .1 se sobrescribía y se perdía auditoría)."""
+        with tempfile.TemporaryDirectory(prefix="mykos_audit_keep_") as tmp:
+            journal = Path(tmp) / "control-journal.jsonl"
+            kept = self._run_audit_writes(journal, count=20, max_bytes=500)
+            self.assertEqual(kept, list(range(20)), "Con capacidad de sobra no puede perderse ninguna entrada, ni cambiar el orden")
+            self.assertTrue(Path(f"{journal}.2").is_file(), "Debe existir más de una generación rotada")
+
+    def test_control_audit_rotation_drops_only_oldest_generation(self) -> None:
+        """Al rebasar la capacidad solo se descarta lo más antiguo: lo conservado es un sufijo contiguo y ordenado."""
+        with tempfile.TemporaryDirectory(prefix="mykos_audit_cap_") as tmp:
+            journal = Path(tmp) / "control-journal.jsonl"
+            total = 80
+            kept = self._run_audit_writes(journal, count=total, max_bytes=500)
+            self.assertFalse(Path(f"{journal}.6").exists(), "No debe haber más de 5 generaciones rotadas")
+            self.assertEqual(kept[-1], total - 1, "La última entrada siempre se conserva")
+            self.assertEqual(kept, list(range(kept[0], total)), "Debe conservarse un sufijo contiguo, sin huecos intermedios")
+            self.assertLess(kept[0], total - 20, "Debe retenerse bastante más que la generación activa y .1")
+
     def test_approval_ttl_aligned_between_js_and_python(self) -> None:
         """P3-A: APPROVAL_TTL_MS (JS) y APPROVAL_TTL_SECONDS (Python) deben coincidir."""
         js_src = PERMISSIONS_JS.read_text("utf-8")

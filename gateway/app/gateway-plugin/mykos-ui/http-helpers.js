@@ -334,7 +334,28 @@ export function proxyRequest(req, res, backendUrl, bufferedBodyOverride = null, 
 }
 
 export const CONTROL_AUDIT_MAX_BYTES = 5 * 1024 * 1024;
+// Generaciones rotadas conservadas (.1 = la más reciente ... .N = la más antigua). Solo se descarta .N.
+export const CONTROL_AUDIT_KEEP_GENERATIONS = 5;
 let lastControlAuditWarnAt = 0;
+
+function rotateControlAudit(file, keep = CONTROL_AUDIT_KEEP_GENERATIONS) {
+  const generations = Math.max(1, Math.floor(keep));
+  // Desplaza en cascada de la más antigua a la más reciente; renameSync sobre .N descarta solo la más vieja.
+  for (let i = generations - 1; i >= 1; i -= 1) {
+    const from = `${file}.${i}`;
+    try {
+      statSync(from);
+    } catch {
+      continue;
+    }
+    const to = `${file}.${i + 1}`;
+    renameSync(from, to);
+    try { chmodSync(to, 0o600); } catch {}
+  }
+  const first = `${file}.1`;
+  renameSync(file, first);
+  try { chmodSync(first, 0o600); } catch {}
+}
 
 export function controlAudit(file, event, maxBytes = CONTROL_AUDIT_MAX_BYTES) {
   try {
@@ -342,9 +363,7 @@ export function controlAudit(file, event, maxBytes = CONTROL_AUDIT_MAX_BYTES) {
     try {
       const st = statSync(file);
       if (maxBytes > 0 && st.size >= maxBytes) {
-        const rotated = `${file}.1`;
-        renameSync(file, rotated);
-        try { chmodSync(rotated, 0o600); } catch {}
+        rotateControlAudit(file);
       } else if ((st.mode & 0o077) !== 0) {
         try { chmodSync(file, 0o600); } catch {}
       }
