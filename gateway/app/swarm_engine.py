@@ -734,7 +734,9 @@ def _worker_turn(worker_name: str, target_seq: int, epoch: int, worker_gen: int)
     try:
         run_model_fn = _resolve_hook("run_model_until_result")
         norm_fn = _resolve_hook("normalise_generation_settings")
-        generation = norm_fn({}, selected_model)
+        generation = norm_fn({"speed": "quality"}, selected_model)
+        if isinstance(generation, dict) and isinstance(generation.get("options"), dict):
+            generation["options"]["num_predict"] = max(int(generation["options"].get("num_predict") or 0), 8192)
         activity_id = f"swarm_{worker_name}_{target_seq}_{uuid.uuid4().hex[:6]}"
         conversation_id = f"swarm:{worker_name}"
 

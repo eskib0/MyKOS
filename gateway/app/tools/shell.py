@@ -89,7 +89,7 @@ def _prepare_run_powershell(arguments: dict[str, Any]) -> dict[str, Any]:
         raise ToolError("El comando contiene un carácter no válido.")
 
     cwd_root, cwd_root_path, cwd_path = _resolve_project_path(
-        arguments.get("cwd_root", "mykos"), arguments.get("cwd_path", "")
+        arguments.get("cwd_root") or "workspace", arguments.get("cwd_path", "")
     )
     if not cwd_path.is_dir():
         raise ToolError("El directorio de trabajo no existe.")

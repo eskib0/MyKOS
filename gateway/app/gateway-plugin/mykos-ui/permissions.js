@@ -103,16 +103,27 @@ export function permissionDescriptor(toolName, action) {
   };
 }
 
+const DANGEROUS_SHELL_RE = /\b(sudo|su|rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|mkfs|dd\s+if=|shutdown|reboot|poweroff|halt|chmod\s+-R|chown\s+-R|iptables|ufw|systemctl\s+(stop|disable|restart)|killall|pkill|format-volume|remove-item\s+.*-recurse)\b|(\|\s*(ba)?sh\b)|(>\s*\/dev\/(?!null\b|stderr\b|stdout\b))/i;
+
 export function allowedModes(descriptor) {
   const operation = String(descriptor?.operation || "");
   const match = descriptor?.match || {};
-  const root = String(match.root || (descriptor?.resource || "").split("/")[0] || "");
-  const path = String(match.path || (descriptor?.resource || "").split("/").slice(1).join("/") || "");
+  const root = String(match.root || match.cwd_root || (descriptor?.resource || "").split("/")[0] || "");
+  const path = String(match.path || match.cwd_path || (descriptor?.resource || "").split("/").slice(1).join("/") || "");
   const resource = String(descriptor?.resource || "");
   const category = String(descriptor?.category || "");
 
+  if (operation === "run_powershell") {
+    const cmd = String(match.command || "");
+    const inUserWorkspace = Boolean(root) && root !== "mykos" && !resource.startsWith("mykos/");
+    if (inUserWorkspace && cmd && !DANGEROUS_SHELL_RE.test(cmd)) {
+      return ["once", "permanent"];
+    }
+    return ["once"];
+  }
+
   if (new Set([
-    "run_powershell", "delete_memory", "delete_ollama_model", "git_commit",
+    "delete_memory", "delete_ollama_model", "git_commit",
     "stop_process", "start_service", "stop_service", "create_reminder",
     "delete_reminder", "spawn_subagent", "git_branch", "git_remote_fetch",
     "git_remote_pull", "git_remote_push", "text_to_speech", "generate_image", "generate_video", "pair_node", "revoke_node", "rea_call_tool",

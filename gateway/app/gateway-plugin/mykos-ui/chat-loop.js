@@ -904,9 +904,16 @@ export async function runChatLoop(input, deps) {
         if (emptyResponseRetries < 1) {
           emptyResponseRetries += 1;
           bumpContext(generation);
+          if (doneReason === "length") {
+            generation.options.num_predict = Math.max(toInt(generation.options.num_predict, 0), 8192);
+            generation.think = false;
+            generation.effort = "off";
+          }
           messages.push({
             role: "user",
-            content: "La salida anterior llegó vacía. Continúa el trabajo y entrega ahora una respuesta final en español; si falta guardar la ficha, solicita su aprobación.",
+            content: doneReason === "length"
+              ? "La respuesta anterior agotó el límite de tokens pensando sin emitir salida. Responde AHORA directamente (sin razonamiento largo) ejecutando la llamada a herramienta pendiente o entregando tu informe final en español."
+              : "La salida anterior llegó vacía. Continúa el trabajo y entrega ahora una respuesta final en español; si falta guardar la ficha, solicita su aprobación.",
           });
           continue;
         }

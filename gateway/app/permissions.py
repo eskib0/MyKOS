@@ -129,16 +129,27 @@ def permission_descriptor(tool_name: str, action: dict[str, Any]) -> dict[str, A
     }
 
 
+_DANGEROUS_SHELL_RE = re.compile(
+    r"\b(sudo|su|rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|mkfs|dd\s+if=|shutdown|reboot|poweroff|halt|chmod\s+-R|chown\s+-R|iptables|ufw|systemctl\s+(stop|disable|restart)|killall|pkill|format-volume|remove-item\s+.*-recurse)\b|(\|\s*(ba)?sh\b)|(>\s*/dev/(?!null\b|stderr\b|stdout\b))",
+    re.IGNORECASE,
+)
+
+
 def allowed_modes(descriptor: dict[str, Any]) -> list[str]:
     operation = str(descriptor.get("operation", ""))
     match = descriptor.get("match") if isinstance(descriptor.get("match"), dict) else {}
     resource = str(descriptor.get("resource", ""))
     parts = resource.split("/", 1)
-    root = str(match.get("root", "") or (parts[0] if len(parts) > 0 else ""))
-    path = str(match.get("path", "") or (parts[1] if len(parts) > 1 else ""))
+    root = str(match.get("root", "") or match.get("cwd_root", "") or (parts[0] if len(parts) > 0 else ""))
+    path = str(match.get("path", "") or match.get("cwd_path", "") or (parts[1] if len(parts) > 1 else ""))
     category = str(descriptor.get("category", ""))
+    if operation == "run_powershell":
+        cmd = str(match.get("command", ""))
+        in_user_workspace = bool(root) and root != "mykos" and not resource.startswith("mykos/")
+        if in_user_workspace and cmd and not _DANGEROUS_SHELL_RE.search(cmd):
+            return ["once", "permanent"]
+        return ["once"]
     if operation in {
-        "run_powershell",
         "delete_memory",
         "delete_ollama_model",
         "git_commit",

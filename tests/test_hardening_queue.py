@@ -143,7 +143,12 @@ class TestHardeningQueue(unittest.TestCase):
         cases = [
             ("write_project_file", {"kind": "write_file", "root": "mykos", "path": "server.py"}, ["once"]),
             ("edit_project_file", {"kind": "edit_file", "root": "mykos", "path": "gateway/app/static/app.js"}, ["once"]),
-            ("run_powershell", {"kind": "run_powershell", "cwd_root": "workspace", "cwd_path": ".", "command": "ls"}, ["once"]),
+            ("run_powershell", {"kind": "run_powershell", "cwd_root": "mykos", "cwd_path": ".", "command": "ls"}, ["once"]),
+            ("run_powershell", {"kind": "run_powershell", "cwd_root": "workspace", "cwd_path": ".", "command": "rm -rf /tmp/x"}, ["once"]),
+            ("run_powershell", {"kind": "run_powershell", "cwd_root": "workspace", "cwd_path": ".", "command": "sudo apt update"}, ["once"]),
+            ("run_powershell", {"kind": "run_powershell", "cwd_root": "workspace", "cwd_path": ".", "command": "echo x > /dev/sda"}, ["once"]),
+            ("run_powershell", {"kind": "run_powershell", "cwd_root": "workspace", "cwd_path": ".", "command": "ls -la ~/.mykos/workspace 2>/dev/null | head -20"}, ["once", "permanent"]),
+            ("run_powershell", {"kind": "run_powershell", "cwd_root": "workspace", "cwd_path": ".", "command": "python3 -m unittest"}, ["once", "permanent"]),
             ("write_project_file", {"kind": "write_file", "root": "workspace", "path": "mi_app/server.py"}, ["once", "permanent"]),
             ("write_project_file", {"kind": "write_file", "root": "workspace", "path": "mi_app/static/app.js"}, ["once", "permanent"]),
             ("write_project_file", {"kind": "write_file", "root": "workspace", "path": "mi_app/index.html"}, ["once", "permanent"]),
