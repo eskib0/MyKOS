@@ -8075,6 +8075,33 @@ const SWARM_TEAM_TEMPLATES = {
       },
     ],
   },
+  dialectica: {
+    label: "Dialéctica y Textos Argumentativos",
+    closingInstruction: (m1, restNames) =>
+      `Ejecuta ahora tu Fase 1 sin invocar herramientas de código ni buscar archivos del sistema salvo que se aporte una fuente concreta. Desarrolla argumentación teórica rigurosa, precisa y sin complacencia. Al terminar, cede el turno mencionando con @ únicamente a ${m1.name} con su encargo concreto (recuérdale en texto plano, sin arroba, continuar la cadena ${restNames} hasta el cierre hacia coordinator).`,
+    members: [
+      {
+        name: "tesis",
+        role: "Redactor Teórico y Marco Conceptual",
+        task: "define los conceptos clave de la cuestión planteada, formula una tesis sólida con premisas numeradas (P1, P2, P3) apoyadas en referentes teóricos o filosóficos reales y articula el argumento central sin ambigüedad; al terminar menciona a @antitesis",
+      },
+      {
+        name: "antitesis",
+        role: "Refutador Crítico (Steelman)",
+        task: "examina la tesis previa (#seq) sin caricaturizarla y construye la antítesis más fuerte posible (steelman): ataca cada premisa (P1-P3), introduce contraejemplos históricos o epistémicos de peso y tensiona sus consecuencias ocultas; al terminar menciona a @auditor-logico",
+      },
+      {
+        name: "auditor-logico",
+        role: "Auditor de Falacias y Rigor Epistémico",
+        task: "pasa bisturí lógico tanto a la tesis como a la antítesis (#seq): detecta falacias concretas (falso dilema, petición de principio, equívoco conceptual, salto del ser al deber ser o generalización indebida), dictamina qué premisas sobreviven y fija criterios estrictos de coherencia para @sintesis",
+      },
+      {
+        name: "sintesis",
+        role: "Ensayista de Síntesis Dialéctica",
+        task: "ejecuta la superación dialéctica (Aufhebung) integrando lo válido de tesis y antítesis bajo el dictamen de auditor-logico, y redacta el Texto Argumentativo Teórico Final (Introducción con tesis matizada, Desarrollo dialéctico, Objeciones anticipadas y Conclusión rigurosa) entregándolo a @coordinator",
+      },
+    ],
+  },
 };
 
 async function deployQuickSwarmTeam() {
@@ -8083,27 +8110,42 @@ async function deployQuickSwarmTeam() {
   const titleText = (elements.swarmTitleInput?.value || "").trim() || "Equipo Swarm MyKOS";
   const templateKey = elements.swarmTeamTemplate?.value || "ingenieria";
   const template = SWARM_TEAM_TEMPLATES[templateKey] || SWARM_TEAM_TEMPLATES.ingenieria;
-  const [m0, m1, m2] = template.members;
+  const members = Array.isArray(template.members) && template.members.length >= 2
+    ? template.members
+    : SWARM_TEAM_TEMPLATES.ingenieria.members;
+  const m0 = members[0];
+  const m1 = members[1];
+  const restNames = members.slice(2).map((m) => `\`${m.name}\``).join(" -> ");
+
+  const stripMentions = (text) => String(text || "").replace(/@([a-zA-Z0-9_-]+)/g, "`$1`");
+  const phaseLines = members.map((m, idx) => {
+    if (idx === 0) {
+      return `1) Tú (@${m.name}, ${m.role}): ${stripMentions(m.task)}.`;
+    }
+    const prefix = idx === members.length - 1 ? "Finalmente" : "Después";
+    return `${idx + 1}) ${prefix} \`${m.name}\` (${m.role}): ${stripMentions(m.task)}.`;
+  });
+  const closing = typeof template.closingInstruction === "function"
+    ? template.closingInstruction(m1, restNames)
+    : `Ejecuta ahora tu Fase 1 con herramientas reales, publica tus hallazgos citando rutas/evidencias y termina mencionando con @ a ${m1.name} con su encargo concreto (recordándole continuar con ${restNames || "el siguiente paso"} para el cierre hacia coordinator).`;
 
   const firstBrief = (
-    `Misión "${titleText}" (${template.label}). Flujo encadenado en 3 fases:\n`
-    + `1) Tú (@${m0.name}, ${m0.role}): ${m0.task}.\n`
-    + `2) Después @${m1.name} (${m1.role}): ${m1.task}.\n`
-    + `3) Finalmente @${m2.name} (${m2.role}): ${m2.task}.\n`
-    + `Ejecuta ahora tu Fase 1 con herramientas reales, publica tus hallazgos citando rutas/evidencias y termina mencionando a @${m1.name} con su encargo concreto (recordándole mencionar después a @${m2.name} para el cierre hacia @coordinator).`
+    `Misión "${titleText}" (${template.label}). Flujo encadenado en ${members.length} fases:\n`
+    + phaseLines.join("\n")
+    + `\n${closing}`
   );
 
   try {
-    setSwarmBanner(`Desplegando equipo «${template.label}» (@${m0.name} -> @${m1.name} -> @${m2.name})…`);
-    // Registramos primero al #3 y #2 en estado waiting para evitar carreras y lanzar la cadena desde #1.
-    await api("/api/swarm/workers", {
-      method: "POST",
-      body: JSON.stringify({ name: m2.name, role: m2.role, brief: "", model, title: titleText }),
-    });
-    await api("/api/swarm/workers", {
-      method: "POST",
-      body: JSON.stringify({ name: m1.name, role: m1.role, brief: "", model, title: titleText }),
-    });
+    const chainLabel = members.map((m) => `@${m.name}`).join(" -> ");
+    setSwarmBanner(`Desplegando equipo «${template.label}» (${chainLabel})…`);
+    // Registramos primero del último al #2 en estado waiting para evitar carreras y lanzar la cadena desde #1.
+    for (let i = members.length - 1; i >= 1; i -= 1) {
+      const m = members[i];
+      await api("/api/swarm/workers", {
+        method: "POST",
+        body: JSON.stringify({ name: m.name, role: m.role, brief: "", model, title: titleText }),
+      });
+    }
     const lastData = await api("/api/swarm/workers", {
       method: "POST",
       body: JSON.stringify({ name: m0.name, role: m0.role, brief: firstBrief, model, title: titleText }),
