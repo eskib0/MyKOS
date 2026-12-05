@@ -28,6 +28,12 @@ def _swarm_status(arguments: dict[str, Any]) -> dict[str, Any]:
 
 
 def _swarm_add_worker(arguments: dict[str, Any]) -> dict[str, Any]:
+    engine = _engine()
+    active_worker = engine.get_current_worker()
+    if active_worker:
+        raise ToolError(
+            f"Estás ejecutando dentro del turno de @{active_worker}: solo @coordinator puede añadir trabajadores al Swarm."
+        )
     name = str(arguments.get("name", "") or "").strip()
     role = str(arguments.get("role", "Especialista") or "Especialista").strip()
     brief = str(arguments.get("brief", "") or "").strip()
@@ -38,10 +44,17 @@ def _swarm_add_worker(arguments: dict[str, Any]) -> dict[str, Any]:
         raise ToolError("Debes indicar «name» para crear el trabajador en el Swarm.")
     if not brief:
         raise ToolError("Debes indicar «brief» con la misión del trabajador.")
-    return _engine().add_worker(name=name, role=role, brief=brief, model=model, title=title)
+    return engine.add_worker(name=name, role=role, brief=brief, model=model, title=title)
 
 
 def _swarm_post(arguments: dict[str, Any]) -> dict[str, Any]:
+    engine = _engine()
+    active_worker = engine.get_current_worker()
+    if active_worker:
+        raise ToolError(
+            f"Estás ejecutando como @{active_worker}: NO uses swarm_post. Tu respuesta final de este turno se publica "
+            f"automáticamente en el tablón con tu firma @{active_worker}; incluye ahí tu informe y las menciones necesarias."
+        )
     text = str(arguments.get("text", "") or "").strip()
     if not text:
         raise ToolError("Debes indicar «text» para publicar en el tablón del Swarm.")
@@ -51,7 +64,6 @@ def _swarm_post(arguments: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError) as error:
         raise ToolError("wait_seconds debe ser un número entre 0 y 45.") from error
 
-    engine = _engine()
     res = engine.post_board_message("coordinator", text, trigger_wake=True)
     if not res.get("ok"):
         return res
@@ -82,10 +94,15 @@ def _swarm_read_board(arguments: dict[str, Any]) -> dict[str, Any]:
 
 
 def _swarm_kill(arguments: dict[str, Any]) -> dict[str, Any]:
+    engine = _engine()
+    active_worker = engine.get_current_worker()
+    if active_worker:
+        raise ToolError(
+            f"Estás ejecutando dentro del turno de @{active_worker}: solo @coordinator puede detener o reiniciar el Swarm."
+        )
     reset = bool(arguments.get("reset", False))
     name = str(arguments.get("name", "") or "").strip()
     title = str(arguments.get("title", "") or "").strip()
-    engine = _engine()
     if reset:
         return engine.reset_swarm(title=title or "Nuevo Swarm MyKOS")
     if not name:

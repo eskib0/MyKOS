@@ -568,6 +568,97 @@ class SwarmHybridAndCliTests(unittest.TestCase):
         archived_note = self.test_cortex.get_note(reset_res["archived_path"])
         self.assertIn("Auto-archivo al reiniciar Swarm", archived_note["content"])
 
+    def test_regressions_worker_isolation_null_content_and_braces(self) -> None:
+        from unittest.mock import patch
+        import server
+        from core.runners import parse_gemini_response
+
+        # 1. parse_gemini_response: content=null no se convierte en "None", y recupera tool_call con llaves extra (}}}}).
+        null_ans = parse_gemini_response('{"kind":"answer","content":null,"tool_name":"","arguments":{}}')
+        self.assertEqual(null_ans, {"kind": "answer", "content": ""})
+
+        braces_tc = parse_gemini_response(
+            '{"kind":"tool_call","content":"","tool_name":"edit_project_file","arguments":{"root":"mykos","path":"gateway/app/mistral.py"}}}}'
+        )
+        self.assertEqual(braces_tc["kind"], "tool_call")
+        self.assertEqual(braces_tc["tool_name"], "edit_project_file")
+        self.assertEqual(braces_tc["arguments"]["path"], "gateway/app/mistral.py")
+
+        # 2. add_worker con menciones de fases futuras en el brief despierta únicamente al trabajador dado de alta.
+        woken_workers: list[str] = []
+
+        def spy_runner(model, messages, conversation_id, **kwargs):
+            woken_workers.append(conversation_id)
+            # Intentar usar swarm_post desde dentro del turno de un worker debe fallar sin suplantar a @coordinator.
+            blocked_post = server.controller_execute_tool("swarm_post", {"text": "@all intento indebido"})
+            self.assertFalse(blocked_post["ok"])
+            self.assertIn("NO uses swarm_post", blocked_post["error"])
+            return {"done": True, "message": {"content": "Fase 1 lista sin despertar a otros."}, "tools_used": []}
+
+        swarm_engine.configure_runtime(
+            run_model_until_result=spy_runner,
+            get_models=lambda: [{"name": "openrouter/test-model", "provider": "openrouter", "remote": True, "chat_capable": True}],
+        )
+        swarm_engine.reset_swarm("Regresión Cadena")
+        swarm_engine.add_worker("verificador", role="QA", brief="", model="openrouter/test-model")
+        swarm_engine.add_worker("implementador", role="Dev", brief="", model="openrouter/test-model")
+        added = swarm_engine.add_worker(
+            "investigador",
+            role="Arq",
+            brief="Fase 1: analiza y menciona luego a @implementador y @verificador",
+            model="openrouter/test-model",
+        )
+        self.assertEqual(added["woken"], ["investigador"])
+        settled = swarm_engine.wait_for_swarm_settlement(["investigador"], after_seq=0, wait_seconds=5.0)
+        self.assertEqual(woken_workers, ["swarm:investigador"])
+        self.assertEqual([m["agent"] for m in settled["messages"]], ["coordinator", "investigador"])
+
+        # 3. execute_openai_json_tool_loop preserva el system_prompt del worker y OpenRouter reintenta si content=null por reasoning.
+        or_calls: list[dict] = []
+
+        def fake_or_api(path, *, method="GET", payload=None, timeout=30, key=""):
+            or_calls.append(payload or {})
+            if len(or_calls) == 1:
+                return {
+                    "choices": [
+                        {
+                            "finish_reason": "length",
+                            "message": {"role": "assistant", "content": None, "reasoning": "thinking..."},
+                        }
+                    ]
+                }
+            return {
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "role": "assistant",
+                            "content": '{"kind":"answer","content":"Respuesta válida tras reintento.","tool_name":"","arguments":{}}',
+                        },
+                    }
+                ]
+            }
+
+        with (
+            patch.object(server, "openrouter_api_json", side_effect=fake_or_api),
+            patch.object(server, "update_activity", lambda *a, **k: None),
+            patch.object(server, "save_assistant_message", lambda *a, **k: None),
+        ):
+            or_res = server.run_openrouter_until_result(
+                "openrouter/amazon/ergo-1.0",
+                [
+                    {"role": "system", "content": "Eres @investigador.\nREGLAS DE OPERACIÓN EN EL SWARM:\n2. No uses swarm_post."},
+                    {"role": "user", "content": "Analiza el tablón"},
+                ],
+                "swarm:investigador",
+            )
+        self.assertEqual(len(or_calls), 2)
+        sent_sys = or_calls[0]["messages"][0]["content"]
+        self.assertIn("Eres @investigador.", sent_sys)
+        self.assertNotIn("Motor Multi-Agente MyKOS Swarm", sent_sys)
+        self.assertNotIn("- swarm_post:", sent_sys)
+        self.assertEqual(or_res["message"]["content"], "Respuesta válida tras reintento.")
+
 
 if __name__ == "__main__":
     unittest.main()

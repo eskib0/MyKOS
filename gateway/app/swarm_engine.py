@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import os
 import re
 import sys
@@ -39,6 +40,7 @@ REMOTE_MODEL_PREFIXES = (
     "qwen-cli/",
     "meta-ai/",
     "nvidia/",
+    "bedrock/",
     "kimi/",
     "gemini/",
     "mistral/",
@@ -63,6 +65,11 @@ _PENDING_WAKE: set[str] = set()
 _SWARM_EPOCH = 0
 _WORKER_GEN: dict[str, int] = {}
 _RUNTIME_HOOKS: dict[str, Any] = {}
+_CURRENT_WORKER_CTX: contextvars.ContextVar[str] = contextvars.ContextVar("mykos_swarm_current_worker", default="")
+
+
+def get_current_worker() -> str:
+    return str(_CURRENT_WORKER_CTX.get("") or "").strip()
 
 
 def configure_runtime(**hooks: Any) -> None:
@@ -676,9 +683,9 @@ def _format_worker_context(state: dict[str, Any], worker_name: str, up_to_seq: i
         f"Modo de permisos del Swarm: {state.get('permission_mode', 'supervisado')}.\n\n"
         "REGLAS DE OPERACIÓN EN EL SWARM:\n"
         "1. Dispones de todas las herramientas reales de MyKOS (sistema de archivos, shell, git, cortex, web, documentos, REA, multimedia y sistema). Úsalas para verificar hechos antes de afirmar resultados.\n"
-        "2. Tu respuesta final se publicará automáticamente en el tablón compartido del Swarm con tu firma; NO ejecutes './bin/mykos swarm post' ni herramientas swarm_* manualmente salvo que tu misión lo ordene explícitamente.\n"
+        "2. Tu respuesta final se publicará automáticamente en el tablón compartido del Swarm con tu firma; PROHIBIDO ejecutar './bin/mykos swarm post' ni invocar 'swarm_post', 'swarm_add_worker' o 'swarm_kill'. El tablón actualizado ya está incluido en este turno, por lo que tampoco necesitas llamar a 'swarm_read_board' salvo que debas comprobar cambios tras una operación muy larga.\n"
         "3. Referencia mensajes anteriores del tablón usando #seq (por ejemplo #1, #3).\n"
-        "4. Si necesitas que otro compañero actúe a continuación, menciónalo explícitamente con @nombre (o @coordinator cuando reportes resultados finales o necesites decisión).\n"
+        "4. Menciona con @nombre ÚNICAMENTE al compañero que deba actuar AHORA MISMO (o @coordinator cuando reportes resultados finales o necesites decisión). NO escribas '@' delante de nombres de compañeros en espera o de fases futuras al mencionarlos en tercera persona, porque cualquier @nombre los despierta de inmediato.\n"
         "5. Responde en español, de forma técnica, concisa y accionable.\n\n"
         "ROSTER ACTUAL DEL SWARM:\n"
         + "\n".join(roster_lines)
@@ -743,11 +750,15 @@ def _worker_turn(worker_name: str, target_seq: int, epoch: int, worker_gen: int)
                 remote_worker=True,
             )
 
-        if is_local:
-            with _LOCAL_GPU_LOCK:
+        worker_ctx_token = _CURRENT_WORKER_CTX.set(worker_name)
+        try:
+            if is_local:
+                with _LOCAL_GPU_LOCK:
+                    result = _invoke()
+            else:
                 result = _invoke()
-        else:
-            result = _invoke()
+        finally:
+            _CURRENT_WORKER_CTX.reset(worker_ctx_token)
 
         if isinstance(result, dict):
             tools_used = [str(t) for t in (result.get("tools_used") or []) if str(t).strip()]
@@ -900,7 +911,12 @@ def add_worker(
             _save_state(state)
 
     if clean_brief:
-        posted = post_board_message("coordinator", f"@{clean_name} {clean_brief}", trigger_wake=True)
+        posted = post_board_message(
+            "coordinator",
+            f"@{clean_name} {clean_brief}",
+            trigger_wake=True,
+            explicit_targets=[clean_name],
+        )
         return posted
     return get_swarm_status()
 
@@ -912,6 +928,7 @@ def post_board_message(
     tools_used: list[str] | None = None,
     duration_seconds: float = 0.0,
     trigger_wake: bool = True,
+    explicit_targets: list[str] | None = None,
 ) -> dict[str, Any]:
     sender = normalize_agent_name(agent) or "coordinator"
     if str(agent or "").strip().casefold().lstrip("@") == "coordinator":
@@ -964,7 +981,15 @@ def post_board_message(
             if sender == "coordinator":
                 state["auto_hops"] = 0
 
-            targets = _resolve_targets(mentions, sender, state["members"]) if trigger_wake else []
+            if not trigger_wake:
+                targets = []
+            elif explicit_targets is not None:
+                targets = [
+                    t for t in (normalize_agent_name(x) for x in explicit_targets)
+                    if t and t != "coordinator" and t != sender and state["members"].get(t, {}).get("state") != "killed" and t in state["members"]
+                ]
+            else:
+                targets = _resolve_targets(mentions, sender, state["members"])
             if targets:
                 if sender != "coordinator" and int(state.get("auto_hops") or 0) >= MAX_AUTO_HOPS:
                     loop_guarded = True
