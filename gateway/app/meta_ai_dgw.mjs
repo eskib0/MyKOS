@@ -147,20 +147,29 @@ function parseAsyncLoaders(chunkTexts) {
   return asyncLoaders;
 }
 
-function resolveDgwRootIds(dgwChunkText, factories) {
+function resolveDgwRootIds(chunkTexts, factories) {
+  const texts = Array.isArray(chunkTexts) ? chunkTexts.filter(Boolean) : [String(chunkTexts || "")];
   const ids = {
     dgwClient: 105667,
     encodeReqProto: 501697,
+    encodeReqExport: "f",
     decodeProto: 70540,
     fileDescProto: 408787,
     getMsgDesc: 328693,
     txDep: 162485,
+    respDescMod: null,
+    respDescExport: null,
   };
+
   if (!factories.has(ids.dgwClient)) {
-    const m = dgwChunkText.match(/get endpoint\(\)\{return [^}]+\}get appId\(\)\{return [^}]+\}\}\],(\d+)\)/);
-    if (m) {
-      ids.dgwClient = Number(m[1]);
-    } else {
+    for (const txt of texts) {
+      const m = txt.match(/get endpoint\(\)\{return [^}]+\}get appId\(\)\{return [^}]+\}\}\],(\d+)\)/);
+      if (m) {
+        ids.dgwClient = Number(m[1]);
+        break;
+      }
+    }
+    if (!factories.has(ids.dgwClient)) {
       for (const [id, entry] of factories) {
         const src = entry.fn.toString();
         if (src.includes("DGWConnectionContext") && src.includes("createStreamGroup")) {
@@ -170,30 +179,68 @@ function resolveDgwRootIds(dgwChunkText, factories) {
       }
     }
   }
-  if (!factories.has(ids.decodeProto) || !factories.has(ids.fileDescProto)) {
-    const m = dgwChunkText.match(
-      /e\.s\(\["f",0,\w+\],(\d+)\),e\.s\(\["f",0,\w+\],(\d+)\);let \w+=\w+\("ChllY3RvX3JlcXVlc3RfY2xpZW50LnByb3Rv/
-    );
-    if (m) {
-      ids.decodeProto = Number(m[1]);
-      ids.fileDescProto = Number(m[2]);
+
+  for (const txt of texts) {
+    if (!factories.has(ids.decodeProto) || !factories.has(ids.fileDescProto)) {
+      const m = txt.match(
+        /e\.s\(\["f",0,\w+\],(\d+)\),e\.s\(\["f",0,\w+\],(\d+)\);let \w+=\w+\("ChllY3RvX3JlcXVlc3RfY2xpZW50LnByb3Rv/
+      );
+      if (m) {
+        if (!factories.has(ids.decodeProto)) ids.decodeProto = Number(m[2]);
+        if (!factories.has(ids.fileDescProto)) ids.fileDescProto = Number(m[2]);
+      }
+    }
+    if (!factories.has(ids.getMsgDesc)) {
+      const m = txt.match(
+        /function \w+\(\w+,\w+,\.\.\.\w+\)\{return \w+\.reduce\(\(\w+,\w+\)=>\w+\.nestedMessages\[\w+\],\w+\.messages\[\w+\]\)\}e\.s\(\["f",0,\w+\],(\d+)\)/
+      );
+      if (m) ids.getMsgDesc = Number(m[1]);
+    }
+    if (!factories.has(ids.txDep)) {
+      const m = txt.match(/e\.s\(\[[^\]]*?"Tx",0,\w+\],(\d+)\)/);
+      if (m) ids.txDep = Number(m[1]);
+    }
+    if (ids.respDescMod == null && txt.includes("ChplY3RvX3Jlc3BvbnNlX2NsaWVudC5wcm90bx")) {
+      const mVar = txt.match(/let (\w+)=\w+\(\w+\("ChplY3RvX3Jlc3BvbnNlX2NsaWVudC5wcm90bx/);
+      if (mVar) {
+        const varName = mVar[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const mExp = txt.match(new RegExp(`e\\.s\\(\\[[^\\]]*"([^"]+)",0,${varName}(?:,|\\])[^\\]]*\\],(\\d+)\\)`));
+        if (mExp) {
+          ids.respDescExport = mExp[1];
+          ids.respDescMod = Number(mExp[2]);
+        }
+      }
     }
   }
-  if (!factories.has(ids.getMsgDesc)) {
-    const m = dgwChunkText.match(
-      /function \w+\(\w+,\w+,\.\.\.\w+\)\{return \w+\.reduce\(\(\w+,\w+\)=>\w+\.nestedMessages\[\w+\],\w+\.messages\[\w+\]\)\}e\.s\(\["f",0,\w+\],(\d+)\)/
-    );
-    if (m) ids.getMsgDesc = Number(m[1]);
-  }
-  if (!factories.has(ids.txDep)) {
-    const m = dgwChunkText.match(/e\.s\(\[[^\]]*?"Tx",0,\w+\],(\d+)\)/);
-    if (m) ids.txDep = Number(m[1]);
-  }
+
   if (!factories.has(ids.encodeReqProto)) {
-    const m = dgwChunkText.match(
-      /KADABRA__HOME__UNIFIED_INPUT_BAR[\s\S]{0,600}?return \(0,\w+\.f\)\([^)]+\)\}\],(\d+)\)/
-    );
-    if (m) ids.encodeReqProto = Number(m[1]);
+    for (const txt of texts) {
+      // Nuevo formato Meta AI: e.s([..., "<key>", 0, function(e){ ... format:"proto" } ...], <modId>)
+      const protoIdx = txt.indexOf('format:"proto"');
+      if (protoIdx !== -1) {
+        const startS = txt.lastIndexOf("e.s([", protoIdx);
+        const tail = txt.slice(protoIdx, protoIdx + 120);
+        const modMatch = tail.match(/\],(\d+)\)/);
+        if (startS !== -1 && modMatch) {
+          const head = txt.slice(startS, protoIdx);
+          const keyMatches = [...head.matchAll(/"([a-zA-Z0-9_$]+)",0,function\(\w+\)\{/g)];
+          if (keyMatches.length) {
+            ids.encodeReqExport = keyMatches[keyMatches.length - 1][1];
+            ids.encodeReqProto = Number(modMatch[1]);
+            break;
+          }
+        }
+      }
+      // Formato clásico
+      const m = txt.match(
+        /KADABRA__HOME__UNIFIED_INPUT_BAR[\s\S]{0,600}?return \(0,\w+\.f\)\([^)]+\)\}\],(\d+)\)/
+      );
+      if (m) {
+        ids.encodeReqProto = Number(m[1]);
+        ids.encodeReqExport = "f";
+        break;
+      }
+    }
   }
   return ids;
 }
@@ -250,7 +297,7 @@ function collectNeededChunkUrls(fetchedMap, dgwChunkUrl, rootIds, asyncLoaders) 
     }
   }
 
-  const roots = resolveDgwRootIds(fetchedMap.get(dgwChunkUrl) || "", factories);
+  const roots = resolveDgwRootIds([...fetchedMap.values()], factories);
   Object.assign(rootIds, roots);
   const queue = [
     roots.dgwClient,
@@ -260,6 +307,7 @@ function collectNeededChunkUrls(fetchedMap, dgwChunkUrl, rootIds, asyncLoaders) 
     roots.getMsgDesc,
     roots.txDep,
   ];
+  if (roots.respDescMod != null) queue.push(roots.respDescMod);
   const wasmLoader = asyncLoaders.get(9658);
   if (wasmLoader?.targetId != null) queue.push(wasmLoader.targetId);
   else queue.push(66134);
@@ -454,6 +502,13 @@ function initTurbopackRuntime(chunkBundle, cookieHeader) {
     queueMicrotask,
     atob,
     btoa,
+    process: { env: {}, versions: { node: "24.0.0" } },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    navigator: { userAgent: UA, onLine: true },
+    performance: { now: () => Date.now() },
+    location: { href: "https://www.meta.ai/", origin: "https://www.meta.ai", hostname: "www.meta.ai", protocol: "https:" },
+    document: { visibilityState: "visible", hidden: false, addEventListener: () => {}, removeEventListener: () => {} },
     console: { log: () => {}, info: () => {}, warn: () => {}, error: () => {} },
   });
   sandbox.globalThis = sandbox;
@@ -522,8 +577,19 @@ function initTurbopackRuntime(chunkBundle, cookieHeader) {
     },
   };
 
-  function requireMod(id) {
-    if (moduleCache.has(id)) return moduleCache.get(id);
+  const cjsModules = new Set();
+
+  function requireMod(id, esmInterop = false) {
+    if (moduleCache.has(id)) {
+      const cached = moduleCache.get(id);
+      if (esmInterop && cjsModules.has(id)) {
+        if (cached && typeof cached === "object" && "default" in cached) return cached;
+        return cached && typeof cached === "object"
+          ? { ...cached, default: cached }
+          : { default: cached };
+      }
+      return cached;
+    }
     if (stubs[id]) {
       moduleCache.set(id, stubs[id]);
       return stubs[id];
@@ -536,16 +602,24 @@ function initTurbopackRuntime(chunkBundle, cookieHeader) {
       groupExports.set(gid, obj);
       moduleCache.set(gid, obj);
     }
+    const primaryId = entry.ids[0];
+    const initialExports = groupExports.get(primaryId) || {};
+    const modObj = { exports: initialExports };
+    let usedEsmExport = false;
     const ctx = {
-      i: (depId) => requireMod(depId),
-      r: (depId) => requireMod(depId),
+      g: sandbox,
+      m: modObj,
+      e: initialExports,
+      i: (depId) => requireMod(depId, true),
+      r: (depId) => requireMod(depId, false),
       A: async (asyncId) => {
         const loader = asyncLoaders.get(asyncId);
-        if (loader?.targetId != null) return requireMod(loader.targetId);
-        if (asyncId === 9658) return requireMod(66134);
+        if (loader?.targetId != null) return requireMod(loader.targetId, true);
+        if (asyncId === 9658) return requireMod(66134, true);
         throw new Error("Unknown async module " + asyncId);
       },
       s: (arr, targetId) => {
+        usedEsmExport = true;
         const tid = targetId ?? entry.ids[0];
         const exp = groupExports.get(tid) || {};
         let j = 0;
@@ -574,26 +648,42 @@ function initTurbopackRuntime(chunkBundle, cookieHeader) {
         moduleCache.set(tid, exp);
       },
     };
-    entry.fn(ctx);
-    return moduleCache.get(id);
+    entry.fn(ctx, modObj, initialExports);
+    if (!usedEsmExport && modObj.exports !== initialExports) {
+      for (const gid of entry.ids) {
+        moduleCache.set(gid, modObj.exports);
+        cjsModules.add(gid);
+      }
+    }
+    return requireMod(id, esmInterop);
   }
 
-  const rootIds = resolveDgwRootIds(dgwChunkText, factories);
+  const allChunkTexts = [dgwChunkText, wasmChunkText, ...extraChunkTexts].filter(Boolean);
+  const rootIds = resolveDgwRootIds(allChunkTexts, factories);
   const DgwClient = requireMod(rootIds.dgwClient).f;
-  const encodeReqProto = requireMod(rootIds.encodeReqProto).f;
+  const encodeReqMod = requireMod(rootIds.encodeReqProto);
+  const encodeReqProto = encodeReqMod[rootIds.encodeReqExport] || encodeReqMod.f || encodeReqMod.i;
   const decodeProto = requireMod(rootIds.decodeProto).f;
-  const fileDescProto = requireMod(rootIds.fileDescProto).f;
-  const getMsgDesc = requireMod(rootIds.getMsgDesc).f;
-  const txDep = requireMod(rootIds.txDep).Tx;
 
-  const respProtoB64Match = dgwChunkText.match(
-    /"(ChplY3RvX3Jlc3BvbnNlX2NsaWVudC5wcm90bx[^"]+)"/
-  );
-  if (!respProtoB64Match) {
-    throw new Error("No se encontró el descriptor Protobuf de respuesta");
+  let ResponseDesc = null;
+  if (rootIds.respDescMod != null && rootIds.respDescExport) {
+    ResponseDesc = requireMod(rootIds.respDescMod)[rootIds.respDescExport];
   }
-  const respFileDesc = fileDescProto(respProtoB64Match[1], [txDep]);
-  const ResponseDesc = getMsgDesc(respFileDesc, 0);
+  if (!ResponseDesc) {
+    const fileDescProto = requireMod(rootIds.fileDescProto).f;
+    const getMsgDesc = requireMod(rootIds.getMsgDesc).f;
+    const txDep = requireMod(rootIds.txDep).Tx;
+    let respProtoB64Match = null;
+    for (const txt of allChunkTexts) {
+      respProtoB64Match = txt.match(/"(ChplY3RvX3Jlc3BvbnNlX2NsaWVudC5wcm90bx[^"]+)"/);
+      if (respProtoB64Match) break;
+    }
+    if (!respProtoB64Match) {
+      throw new Error("No se encontró el descriptor Protobuf de respuesta");
+    }
+    const respFileDesc = fileDescProto(respProtoB64Match[1], [txDep]);
+    ResponseDesc = getMsgDesc(respFileDesc, 0);
+  }
 
   return { DgwClient, encodeReqProto, decodeProto, ResponseDesc };
 }
@@ -800,13 +890,16 @@ async function runChat({ prompt, enableThinking, session, cacheDir, forceRefresh
     userAgent: UA,
   };
 
-  const protoPayload = encodeReqProto(reqObj);
-  const wireBytes = new TextEncoder().encode(
-    JSON.stringify({
-      "req-id": requestId,
-      payload: Buffer.from(protoPayload).toString("base64"),
-    })
-  );
+  const encodedReq = encodeReqProto(reqObj);
+  const wireBytes =
+    encodedReq && typeof encodedReq === "object" && encodedReq.payload instanceof Uint8Array
+      ? encodedReq.payload
+      : new TextEncoder().encode(
+          JSON.stringify({
+            "req-id": requestId,
+            payload: Buffer.from(encodedReq).toString("base64"),
+          })
+        );
 
   await stream.send(wireBytes);
 
