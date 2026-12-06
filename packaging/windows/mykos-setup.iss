@@ -1,11 +1,11 @@
 ; ==============================================================================
 ; Script de Inno Setup 6 para MyKOS Ecosystem (Instalador Oficial de Windows)
-; Genera: dist\MyKOS-Setup-2.1.1.exe (Instalador para usuario, sin requerir admin)
+; Genera: dist\MyKOS-Setup-2.2.0.exe (Instalador para usuario, sin requerir admin)
 ; ==============================================================================
 
 #define MyAppName "MyKOS"
 #define MyAppFullName "MyKOS Ecosystem"
-#define MyAppVersion "2.1.1"
+#define MyAppVersion "2.2.0"
 #define MyAppPublisher "Ruben (eskib0)"
 #define MyAppURL "https://github.com/eskib0/MyKOS"
 #define MyAppExeName "MyKOS.vbs"
@@ -55,7 +55,7 @@ Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\bin\*"; DestDir: "{app}\bin"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 ; Gateway (Node.js runtime, plugins y SPA frontend)
-Source: "..\..\gateway\*"; DestDir: "{app}\gateway"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "app\data\*.log,app\data\*.json,app\data\*.bak*,app\data\oauth\*,app\data\media\*,app\data\uploads\*,app\static\media\*,runtime\antigravity-home\*,runtime\qwen-home\*,runtime\state\*,*.tmp,*.pyc,__pycache__"
+Source: "..\..\gateway\*"; DestDir: "{app}\gateway"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "app\data\*.log,app\data\*.log.*,app\data\*.json,app\data\*.bak*,app\data\oauth\*,app\data\media\*,app\data\uploads\*,app\static\media\*,runtime\antigravity-home\*,runtime\qwen-home\*,runtime\state\*,*.tmp,*.pyc,__pycache__"
 
 ; Aplicaciones de escritorio (Monitor, Analizador)
 Source: "..\..\apps\*"; DestDir: "{app}\apps"; Flags: ignoreversion recursesubdirs createallsubdirs

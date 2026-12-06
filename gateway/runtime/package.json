@@ -1,6 +1,6 @@
 {
   "name": "mykos-gateway-runtime",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "private": true,
   "description": "Servidor y supervisor ligero nativo para MyKOS Gateway",
   "type": "module",

@@ -23,10 +23,10 @@ MyKOS/
 │   │   └── qwen-home/        # Perfil aislado de configuración para Qwen Code CLI
 │   ├── app/                  # Trabajador Python y conectores de modelos/herramientas
 │   │   ├── server.py         # Enrutador interno (/mykos-control/*) y orquestación del backend
-│   │   ├── swarm_engine.py   # Motor nativo MyKOS Swarm: enjambre multi-agente híbrido nube + GPU local (v2.1.1)
+│   │   ├── swarm_engine.py   # Motor nativo MyKOS Swarm: enjambre multi-agente híbrido nube + GPU local (v2.2.0)
 │   │   ├── swarm_cli.py      # Subcomandos CLI de Swarm (status, board, add, post, kill, reset)
-│   │   ├── cortex.py         # Motor MyKOS Cortex: grafo de conocimiento y bóveda Markdown soberana (v2.1.1)
-│   │   ├── core/             # Paquete modular de servicios del servidor backend (v2.1.1)
+│   │   ├── cortex.py         # Motor MyKOS Cortex: grafo de conocimiento y bóveda Markdown soberana (v2.2.0)
+│   │   ├── core/             # Paquete modular de servicios del servidor backend (v2.2.0)
 │   │   │   ├── activity.py   # Registro efímero de actividad y supervisión de servidores locales
 │   │   │   ├── benchmark.py  # Suite de benchmarks y telemetría de rendimiento
 │   │   │   ├── claude.py     # Integración con Claude CLI y suscripción OAuth
@@ -35,7 +35,7 @@ MyKOS/
 │   │   │   ├── providers.py  # Gestión de catálogos y autenticación dual (OAuth + API Key) de proveedores
 │   │   │   ├── runners.py    # Bucle universal de herramientas y runners de inferencia
 │   │   │   └── uploads.py    # Gestión y purga de archivos temporales multipart
-│   │   ├── tools/            # Paquete modular de herramientas del sistema (v2.1.1 · 13 submódulos)
+│   │   ├── tools/            # Paquete modular de herramientas del sistema (v2.2.0 · 13 submódulos)
 │   │   │   ├── schemas.py    # Esquemas JSON formales de herramientas y lista de sensibles
 │   │   │   ├── swarm_tools.py # Herramientas de chat para orquestar el Swarm (swarm_status, swarm_add_worker, swarm_post, swarm_read_board, swarm_kill)
 │   │   │   ├── cortex_tools.py # Camino único de memoria en Cortex (search_cortex, read_cortex_note, save_cortex_note)
@@ -47,9 +47,10 @@ MyKOS/
 │   │   │   ├── web.py        # Búsqueda DuckDuckGo y navegación web con anti-SSRF
 │   │   │   └── ollama.py     # Gestión e introspección de modelos locales Ollama
 │   │   ├── rea.py            # Motor integrado REA (Reverse Engineer Anything · 207 herramientas MCP)
-│   │   ├── strata.py         # Conector para el motor local CUDA Strata (Qwen3.8 125B / Qwen3.6 35B)
+│   │   ├── strata.py         # Conector para el motor local CUDA Strata (Qwen4 35B-A3B / Qwen3.8 125B / Qwen3.6 35B)
+│   │   ├── bedrock.py        # Proveedor Amazon Bedrock (AWS Login renovable + SigV4 + Converse API / API Key)
 │   │   ├── qwen_cli.py       # Conector para Qwen Code CLI / Suscripción Qwen Plus y enrutamiento local
-│   │   ├── static/           # Interfaz web reactiva v2.1.1 (index.html, app.js, styles.css)
+│   │   ├── static/           # Interfaz web reactiva v2.2.0 (index.html, app.js, styles.css)
 │   │   └── gateway-plugin/
 │   │       ├── mykos-ui/     # Núcleo del Gateway (index.js, routes.js, policy.js, chat-loop.js, store.js)
 │   │       ├── store-cli.mjs # Utilidad CLI de verificación, exportación y auditoría del almacén
@@ -72,28 +73,28 @@ MyKOS separa estrictamente **quién decide y guarda los datos** (el **Gateway en
 
 ```mermaid
 flowchart LR
-    Browser["Navegador Web / UI (v2.1.1)\nhttp://127.0.0.1:3210"] <--> Gateway["MyKOS Gateway (Node.js)\n• Tabla de 118 rutas (routes.js)\n• 63 políticas HMAC (policy.js)\n• Bucle de chat local (chat-loop.js)\n• Autoridad de permisos y aprobaciones"]
+    Browser["Navegador Web / UI (v2.2.0)\nhttp://127.0.0.1:3210"] <--> Gateway["MyKOS Gateway (Node.js)\n• Tabla de 121 rutas (routes.js)\n• 66 políticas HMAC (policy.js)\n• Bucle de chat local (chat-loop.js)\n• Autoridad de permisos y aprobaciones"]
     Gateway <--> Store["Almacén ACID (store.js)\n~/.mykos/gateway-state/mykos\n• Revisiones + Copias + Diario SHA-256"]
     Gateway -- "HTTP interno autenticado\n/mykos-control/* + Firma HMAC" --> Worker["Trabajador Python (server.py)\n127.0.0.1:3211 (solo local)"]
     Gateway <--> LocalEngines["Motores Locales GPU/CPU\n• Strata (:18080)\n• llama.cpp CUDA (:9931 · 32K)\n• Ollama (:11434)"]
-    Worker <--> Swarm["MyKOS Swarm (swarm_engine.py)\n• Tablón #seq + @menciones + @all\n• Híbrido: Paralelo Nube + Lock GPU Local\n• 5 Plantillas + Reportes a Cortex"]
+    Worker <--> Swarm["MyKOS Swarm (swarm_engine.py)\n• Tablón #seq + @menciones + @all\n• Híbrido: Paralelo Nube + Lock GPU Local\n• 7 Plantillas + Reportes a Cortex"]
     Worker <--> Cortex["MyKOS Cortex (cortex.py)\n• Bóveda Markdown Soberana\n• Grafo D3 60fps + Auto-sync\n• Camino Único de Memoria"]
-    Worker <--> CloudProviders["Proveedores Remotos (OAuth + API Key)\n• OpenAI Codex / Realtime / API\n• Claude OAuth / Anthropic API\n• Qwen Code CLI / Qwen Plus\n• Meta AI (Llama 4 DGW / API)\n• Grok OAuth / Mistral / Gemini / NVIDIA / OpenRouter"]
+    Worker <--> CloudProviders["Proveedores Remotos (OAuth + API Key)\n• OpenAI Codex / Realtime / API\n• Claude OAuth / Anthropic API\n• Amazon Bedrock (AWS Login / API)\n• Qwen Code CLI / Qwen Plus\n• Meta AI (Llama 4 DGW / API)\n• Grok OAuth / Mistral / Gemini / NVIDIA / OpenRouter"]
     Worker <--> LocalVoice["Motores Multimedia Locales\n• ComfyUI FLUX.1 / Wan 2.1 + Pollinations\n• Whisper (STT) + Chatterbox / Kokoro (TTS)"]
 ```
 
-1. **Frontera Única y Política Firmada:** El navegador solo se comunica con el Gateway (`127.0.0.1:3210`). Toda petición pasa primero por [`routes.js`](gateway/app/gateway-plugin/mykos-ui/routes.js) (118 rutas clasificadas por dominio y nivel de riesgo: `read`, `write`, `sensitive`) y por [`policy.js`](gateway/app/gateway-plugin/mykos-ui/policy.js) (63 políticas HMAC que validan esquemas JSON, aplican límites de concurrencia/ritmo por minuto y adjuntan la cabecera firmada `X-MyKOS-Gateway-Decision`).
+1. **Frontera Única y Política Firmada:** El navegador solo se comunica con el Gateway (`127.0.0.1:3210`). Toda petición pasa primero por [`routes.js`](gateway/app/gateway-plugin/mykos-ui/routes.js) (121 rutas clasificadas por dominio y nivel de riesgo: `read`, `write`, `sensitive`) y por [`policy.js`](gateway/app/gateway-plugin/mykos-ui/policy.js) (66 políticas HMAC que validan esquemas JSON, aplican límites de concurrencia/ritmo por minuto y adjuntan la cabecera firmada `X-MyKOS-Gateway-Decision`).
 2. **Bucle de Chat Propiedad del Gateway (`chat-loop.js`):** Para los modelos locales (Strata, llama.cpp y Ollama), el propio Gateway ejecuta el bucle de herramientas, inyecta la hora local de Madrid en el último turno del usuario (preservando la caché de prompt del sistema), verifica cada acción con la **Guardia de Integridad Anti-Alucinaciones** y calcula la telemetría universal (`tokens/s`, `TTFT`, tokens de entrada/salida y duración).
 3. **MyKOS Swarm — Motor Multi-Agente Híbrido Nube + GPU Local (`swarm_engine.py`):** Orquesta equipos de agentes especializados sobre un tablón compartido secuencial (`#seq`) con persistencia ACID en `store.js` y grafo visual en tiempo real (`#swarm-page`).
    - **Reactivación y anti-bucle:** Cada mensaje soporta `@nombre` y `@all` con límite `MAX_AUTO_HOPS = 6` para evitar ping-pong infinito entre agentes.
    - **Planificación híbrida inteligente:** Los trabajadores asignados a proveedores remotos/OAuth (`qwen-cli`, `meta-ai`, `openai`, `claude`, `grok`, `gemini`, `openrouter`, etc.) se ejecutan en paralelo real, mientras que los modelos locales (`ollama`, `llama_cpp`, `strata`) comparten un semáforo GPU (`_LOCAL_GPU_LOCK`) para proteger la VRAM.
-   - **Herramientas completas y Cortex:** Cada miembro tiene acceso a todas las herramientas de MyKOS y memoria Cortex, incluye **5 plantillas encadenadas en un clic** (*Equipo de Ingeniería*, *Auditoría de Seguridad*, *Ingeniería Inversa (REA)*, *Investigación + Cortex* y *Arquitectura + Código*), botón **`💾 Guardar en Cortex`** (global y por mensaje) con auto-archivado al reiniciar el tablón, y herramientas de chat (`swarm_status`, `swarm_add_worker`, `swarm_post`, `swarm_read_board`, `swarm_kill`).
+   - **Herramientas completas y Cortex:** Cada miembro tiene acceso a todas las herramientas de MyKOS y memoria Cortex, incluye **7 plantillas encadenadas en un clic** (*Equipo de Ingeniería*, *Auditoría de Seguridad*, *Ingeniería Inversa (REA)*, *Investigación + Cortex*, *Arquitectura + Código*, *Dialéctica y Textos Argumentativos* y *Factoría de Software (4 Agentes)* con reenvío directo del brief de misión), botón **`💾 Guardar en Cortex`** (global y por mensaje) con auto-archivado al reiniciar el tablón, y herramientas de chat (`swarm_status`, `swarm_add_worker`, `swarm_post`, `swarm_read_board`, `swarm_kill`).
 4. **MyKOS Cortex — Grafo de Conocimiento y Camino Único de Memoria (`cortex.py`):** Toda la memoria de largo plazo reside en tu bóveda Markdown soberana (`[[wikilinks]]`, `#etiquetas`, frontmatter YAML y carpetas). Cuenta con sincronización viva en segundo plano (`mtime`/`size`), visualización interactiva de grafo de fuerzas D3 a 60 fps en la pestaña **Cortex**, creación de notas desde la interfaz y un único camino de memoria gobernado (`search_cortex`, `read_cortex_note`, `save_cortex_note`).
 5. **Tres Modos de Permiso en Tiempo Real:**
    - **Solo lectura (`solo_lectura`):** Bloquea cualquier herramienta sensible sin preguntar.
    - **Supervisado (`supervisado`, por defecto):** Las herramientas de lectura se ejecutan al instante y las sensibles generan una solicitud de aprobación en la interfaz (con opción a conceder permiso una vez, por sesión o permanente).
    - **Acceso total (`acceso_total`):** Concede y audita automáticamente permisos permanentes para herramientas elegibles; las acciones críticas de un solo uso (`once`) siguen requiriendo confirmación humana.
-6. **Almacén Transaccional (`store.js`) y Actualizador Integrado:** Las conversaciones, configuraciones, permisos, aprobaciones, recordatorios, subagentes, sesiones Swarm y nodos se guardan mediante escrituras atómicas con control de revisión y diario `journal.jsonl`. La cabecera incluye la píldora de versión **`v2.1.1`** con comprobación automática de nuevos commits/releases en GitHub y actualización en un clic.
+6. **Almacén Transaccional (`store.js`) y Actualizador Integrado:** Las conversaciones, configuraciones, permisos, aprobaciones, recordatorios, subagentes, sesiones Swarm y nodos se guardan mediante escrituras atómicas con control de revisión y diario `journal.jsonl` (junto con rotación segura `0600` de 5 generaciones a 5 MB en `control-journal`). La cabecera incluye la píldora de versión **`v2.2.0`** con comprobación automática de nuevos commits/releases en GitHub y actualización en un clic.
 
 ---
 
@@ -103,7 +104,7 @@ flowchart LR
 
 | Motor | Modelos Destacados | Puerto / Interfaz | Para qué se usa en MyKOS |
 | :--- | :--- | :--- | :--- |
-| **Strata** ([`strata.py`](gateway/app/strata.py)) | `strata/qwen3.8-flash-next-iq2_xs-32k` (125B MoE), `strata/qwen3.6-35b-a3b` (Visión + MTP) | `http://127.0.0.1:18080` (`/v1/chat/completions`) | Motor local principal de alto rendimiento con CUDA. Antes de consultarlo, el Gateway descarga automáticamente los modelos de Ollama en VRAM (`unloadOllama()`) para evitar conflictos de memoria. Soporta herramientas nativas, razonamiento y benchmark. |
+| **Strata** ([`strata.py`](gateway/app/strata.py)) | `strata/qwen4-35b-a3b-{compact,balanced,ultra}`, `strata/qwen3.8-flash-next-iq2_xs-32k` (125B MoE), `strata/qwen3.6-35b-a3b` (Visión + MTP) | `http://127.0.0.1:18080` (`/v1/chat/completions`) | Motor local principal de alto rendimiento con CUDA. Antes de consultarlo, el Gateway descarga automáticamente los modelos de Ollama en VRAM (`unloadOllama()`) para evitar conflictos de memoria. Soporta herramientas nativas, razonamiento y benchmark. |
 | **llama.cpp CUDA** ([`index.js`](gateway/app/gateway-plugin/mykos-ui/index.js)) | `mykos-cuda` (`GLM-4.7-Flash` / GGUF locales) | `http://127.0.0.1:9931` | Servidor `llama-server` gestionado bajo demanda con ventana de contexto de **32K tokens** por defecto. Antes de arrancar o inferir, descarga automáticamente Ollama de la VRAM (`unloadOllama()`) y se detiene al cambiar a otro motor para liberar la GPU. |
 | **Ollama** | Cualquier modelo local instalado (`qwen3`, `llama3`, `gemma3`, etc.) | `http://127.0.0.1:11434` (`/api/chat`) | Gestión de modelos locales multiuso desde la vista **Modelos** (organizada en pestañas plegables `Ajuste`, `Rendimiento`, `Biblioteca` y `Ollama` con indicadores luminosos ON/OFF) y generación automática del **Diario de Sesión** (`diario-mykos.md`). |
 
@@ -114,6 +115,7 @@ flowchart LR
 | **Qwen Code CLI / Qwen Plus** | [`qwen_cli.py`](gateway/app/qwen_cli.py) | Suscripción OAuth de Qwen Code CLI, API Key DashScope o enrutamiento local Ollama | Modelos `qwen-cli/qwen3.8-max`, `qwen-cli/qwen3.8-flash` y `qwen-cli/qwen-plus` con soporte de herramientas autónomas, aislamiento de entorno sin fugas de secretos y enrutamiento directo a modelos locales de Ollama. |
 | **Mistral AI / Vibe** | [`mistral.py`](gateway/app/mistral.py) | Enlace automático al keyring de Vibe (`ai.mistral.vibe`) o API Key cifrada | Chat y uso de herramientas con modelos Mistral (`mistral-medium`, `codestral`, etc.) reutilizando la sesión autenticada de Vibe en el sistema. |
 | **Anthropic Direct API** | [`anthropic_api.py`](gateway/app/anthropic_api.py) | API Key (`sk-ant-...`) cifrada con `mykos-sealed-v1` | Acceso directo a `claude-3-7-sonnet`, `claude-3-5-sonnet` y `claude-3-5-haiku` con visión, razonamiento y herramientas sin depender del CLI. |
+| **Amazon Bedrock** | [`bedrock.py`](gateway/app/bedrock.py) | Inicio de sesión AWS en navegador (`aws login` + SigV4) o API Key (`ABSK...`) cifrada | Descubrimiento dinámico por región (`inference-profiles` y `foundation-models`) e invocación unificada vía Bedrock Converse API / endpoint OpenAI con bucle de herramientas. |
 | **Claude Code OAuth** | [`server.py`](gateway/app/server.py) | Suscripción `claude.ai` vía CLI oficial | Uso de `claude-sonnet-oauth` con ventana de 131K tokens y protocolo JSON estructurado gobernado por MyKOS (con las herramientas nativas del CLI deshabilitadas). |
 | **OpenAI (Codex OAuth + API Key)** | [`oauth.py`](gateway/app/oauth.py) | Doble método: Sesión OAuth aislada de MyKOS o API Key (`sk-...`) cifrada | Modelos `openai-codex-oauth/gpt-5.6-luna` (258K contexto), catálogo directo OpenAI API, delegación de razonamiento para llamadas de voz y soporte WebRTC Realtime. |
 | **Google Gemini API** | [`gemini.py`](gateway/app/gemini.py) / [`gemini_live.py`](gateway/app/gemini_live.py) | API Key (`AIza...`) cifrada + Tokens efímeros de un solo uso | Modelos Gemini en chat multimodal y llamadas de voz **Gemini Live** por WebSocket bidireccional sin exponer jamás la API key al navegador. |
@@ -155,7 +157,7 @@ cd ~/MyKOS
 5. *(Opcional)* Con `./install.sh --systemd`, crea y habilita el servicio de usuario `mykos-gateway.service` para que arranque automáticamente con tu sesión.
 
 ### En Windows (Instalador `.exe` o PowerShell):
-Puedes instalar MyKOS con el instalador gráfico **`MyKOS-Setup-2.1.1.exe`** disponible en GitHub Releases (incluye Node.js 20 y Python 3.12 portables sin requerir permisos de administrador), o desde PowerShell clonando el repositorio:
+Puedes instalar MyKOS con el instalador gráfico **`MyKOS-Setup-2.2.0.exe`** disponible en GitHub Releases (incluye Node.js 20 y Python 3.12 portables sin requerir permisos de administrador), o desde PowerShell clonando el repositorio:
 
 ```powershell
 git clone https://github.com/eskib0/MyKOS.git "$HOME\MyKOS"
