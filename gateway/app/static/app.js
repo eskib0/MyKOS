@@ -2673,7 +2673,7 @@ function formatMessageTimestamp(value) {
   return `${values.day}/${values.month}/${values.year} · ${values.hour}:${values.minute}`;
 }
 
-const CHAT_INLINE_TOKEN_RE = /(!\[[^\]]*\]\([^)]+\)|\[\[[^\]]+\]\]|\[[^\]]+\]\([^)]+\)|`[^`\n]+`|\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g;
+const CHAT_INLINE_TOKEN_RE = /(!\[[^\]]*\]\((?:[^()\n]|\([^()\n]*\))+\)|\[\[[^\]]+\]\]|\[[^\]]+\]\((?:[^()\n]|\([^()\n]*\))+\)|`[^`\n]+`|\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g;
 
 function renderInlineMarkdown(parent, inlineText, depth = 0) {
   if (!parent || !inlineText) return;
@@ -2755,7 +2755,8 @@ function renderInlineMarkdown(parent, inlineText, depth = 0) {
       if (targetUrl.startsWith("file://")) {
         link.className = "chat-file-link";
         link.title = `Ruta local: ${targetUrl}. Haz clic para copiar la ruta.`;
-        link.textContent = `📄 ${linkText}`;
+        const cleanLinkText = linkText.replace(/^(?:📄|📝|📁|🗂️)\s*/u, "").trim();
+        link.textContent = `📄 ${cleanLinkText || linkText}`;
         link.addEventListener("click", async (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -3012,10 +3013,10 @@ function addBubble(role, content, isError = false, sources = [], createdAt = "",
       const telemEl = document.createElement("div");
       telemEl.className = "message-telemetry";
       const parts = [];
-      if (telemetry.tokens_per_second > 0) parts.push(`⚡ ${telemetry.tokens_per_second} t/s`);
+      if (telemetry.tokens_per_second > 0) parts.push(`⚡ ${Number(telemetry.tokens_per_second).toFixed(1)} t/s`);
       if (telemetry.duration_ms > 0) parts.push(`${(telemetry.duration_ms / 1000).toFixed(1)}s`);
       if (telemetry.tokens_out > 0) parts.push(`${telemetry.tokens_out} tokens`);
-      if (telemetry.prompt_tokens_per_second > 0) parts.push(`(ingesta: ${telemetry.prompt_tokens_per_second} t/s)`);
+      if (telemetry.prompt_tokens_per_second > 0) parts.push(`(ingesta: ${Number(telemetry.prompt_tokens_per_second).toFixed(1)} t/s)`);
       telemEl.textContent = parts.join(" · ");
       bubble.appendChild(telemEl);
     }
