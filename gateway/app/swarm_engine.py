@@ -33,6 +33,45 @@ SWARM_FILE = DATA_DIR / "swarm.json"
 MAX_AUTO_HOPS = 6
 MAX_BOARD_MESSAGES = 400
 LOCAL_PROVIDERS = {"ollama", "llama_cpp", "llamacpp", "strata"}
+FACTORIA_MEMBER_SET = {"arquitecto", "backend", "frontend", "qa-verificador"}
+FACTORIA_SKILL_CANDIDATES = (
+    Path.home() / ".mykos" / "skills" / "swarm-factoria-software" / "SKILL.md",
+    Path(__file__).resolve().parent / "skills" / "swarm-factoria-software" / "SKILL.md",
+    Path.home() / ".mykos" / "skills" / "swarm-factoria-local" / "SKILL.md",
+    Path(__file__).resolve().parent / "skills" / "swarm-factoria-local" / "SKILL.md",
+)
+
+
+def _is_factoria_swarm(state: dict[str, Any]) -> bool:
+    """Devuelve True solo si el Swarm activo corresponde a la plantilla Factoría de Software."""
+    members = state.get("members") or {}
+    member_names = {str(k).strip().casefold() for k in members.keys()}
+    if FACTORIA_MEMBER_SET.issubset(member_names):
+        return True
+    messages = state.get("messages") or []
+    if messages:
+        first_text = str(messages[0].get("text") or "")
+        if "Factoría de Software" in first_text:
+            return True
+    return False
+
+
+def _load_factoria_local_skill() -> str:
+    """Carga el cuerpo de la skill swarm-factoria-local (sin frontmatter YAML)."""
+    for path in FACTORIA_SKILL_CANDIDATES:
+        try:
+            if not path.is_file():
+                continue
+            raw = path.read_text(encoding="utf-8").strip()
+            if raw.startswith("---"):
+                parts = raw.split("---", 2)
+                if len(parts) == 3:
+                    raw = parts[2].strip()
+            if raw:
+                return raw
+        except OSError:
+            continue
+    return ""
 VALID_PERMISSION_MODES = {"supervisado", "acceso_total"}
 VALID_STATES = {"waiting", "working", "stopped", "killed"}
 REMOTE_MODEL_PREFIXES = (
@@ -648,7 +687,13 @@ def _resolve_targets(mentions: list[str], sender: str, members: dict[str, dict[s
     return targets
 
 
-def _format_worker_context(state: dict[str, Any], worker_name: str, up_to_seq: int) -> tuple[str, list[dict[str, str]]]:
+def _format_worker_context(
+    state: dict[str, Any],
+    worker_name: str,
+    up_to_seq: int,
+    *,
+    is_local: bool = False,
+) -> tuple[str, list[dict[str, str]]]:
     members = state.get("members", {})
     member = members.get(worker_name, {})
     role = str(member.get("role") or "Especialista")
@@ -676,6 +721,13 @@ def _format_worker_context(state: dict[str, Any], worker_name: str, up_to_seq: i
         memory_blocks.append(f"## Memoria Persistente MyKOS Cortex\n{core_memory}")
     memory_text = ("\n\n" + "\n\n".join(memory_blocks)) if memory_blocks else ""
 
+    factoria_skill_block = ""
+    if _is_factoria_swarm(state):
+        skill_body = _load_factoria_local_skill()
+        if skill_body:
+            mode_tag = "Modelo Local" if is_local else "Modelo Remoto"
+            factoria_skill_block = f"\n\n## Skill Activa (Factoría de Software · {mode_tag})\n{skill_body}"
+
     system_prompt = (
         f"Eres @{worker_name}, un agente especialista trabajando dentro del motor nativo multi-agente MyKOS Swarm.\n"
         f"Tu rol asignado es: {role}.\n"
@@ -689,6 +741,7 @@ def _format_worker_context(state: dict[str, Any], worker_name: str, up_to_seq: i
         "5. Responde en español, de forma técnica, concisa y accionable.\n\n"
         "ROSTER ACTUAL DEL SWARM:\n"
         + "\n".join(roster_lines)
+        + factoria_skill_block
         + memory_text
     )
 
@@ -720,12 +773,12 @@ def _worker_turn(worker_name: str, target_seq: int, epoch: int, worker_gen: int)
         member = state["members"].get(worker_name)
         if not member or member.get("state") == "killed":
             return
-        system_prompt, worker_messages = _format_worker_context(state, worker_name, target_seq)
-        _ = system_prompt
         requested_model = str(member.get("model") or "inherit")
         permission_mode = str(state.get("permission_mode") or "supervisado")
 
     effective_model, selected_model, is_local = _resolve_model_and_locality(requested_model)
+    system_prompt, worker_messages = _format_worker_context(state, worker_name, target_seq, is_local=is_local)
+    _ = system_prompt
     started = time.monotonic()
     tools_used: list[str] = []
     response_text = ""
