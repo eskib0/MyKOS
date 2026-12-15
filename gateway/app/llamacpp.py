@@ -364,7 +364,8 @@ def llamacpp_model_catalog() -> list[dict[str, Any]]:
         )
         arch = m.get("architecture") if isinstance(m.get("architecture"), dict) else {}
         input_mods = [str(x).lower() for x in (arch.get("input_modalities") or [])]
-        vision_capable = "image" in input_mods
+        server_caps = [str(c).lower() for c in (m.get("capabilities") or [])]
+        vision_capable = "image" in input_mods or "multimodal" in server_caps
 
         caps = ["chat", "completion", "thinking", "tools"] + (["vision"] if vision_capable else [])
         catalog.append({
@@ -658,7 +659,10 @@ def llamacpp_chat_request(
     if effort == "off":
         payload["reasoning_effort"] = "none"
     elif effort in {"low", "medium", "high"}:
-        payload["reasoning_effort"] = effort
+        if effort == "medium" and ("qwen4" in resolved_model.casefold() or "qwen-4" in resolved_model.casefold()):
+            payload["reasoning_effort"] = "low"
+        else:
+            payload["reasoning_effort"] = effort
 
     if tool_schemas:
         payload["tools"] = tool_schemas

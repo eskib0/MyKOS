@@ -3046,7 +3046,11 @@ export default {
                 {
                   model,
                   messages: withTimeOnLastUser(preparedMessages.map((item, index) => (index === 0 && item.role === "system" ? { ...item, content: stripTimeLine(item.content) } : item))),
-                  conversation_id: requestedConvId, generation, activity_id: activityId, permission_mode: String(chatPayload.permission_mode || "supervisado"),
+                  conversation_id: requestedConvId,
+                  supports_vision: Boolean(catalog.supports_vision),
+                  generation,
+                  activity_id: activityId,
+                  permission_mode: String(chatPayload.permission_mode || "supervisado"),
                 },
                 { model: controlPlane.model, authority: controlPlane.authority, worker, now: utcNow },
               );

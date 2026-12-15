@@ -404,6 +404,25 @@ export function strataPayload(model, messages, conversationId, generation, toolS
   return payload;
 }
 
+function formatOpenAIMultimodalMessage(item) {
+  const base = pick(item, ["role", "content", "tool_calls", "tool_call_id"]);
+  const imgs = Array.isArray(item.images) ? item.images.filter((v) => typeof v === "string" && v.trim()) : [];
+  if (!imgs.length) return base;
+  const mime = text(item.image_mime_type).trim() || "image/png";
+  const parts = [];
+  if (typeof base.content === "string" && base.content) {
+    parts.push({ type: "text", text: base.content });
+  } else if (Array.isArray(base.content)) {
+    parts.push(...base.content);
+  }
+  for (const rawImg of imgs) {
+    const url = rawImg.startsWith("data:") ? rawImg : `data:${mime};base64,${rawImg}`;
+    parts.push({ type: "image_url", image_url: { url } });
+  }
+  base.content = parts;
+  return base;
+}
+
 /** Petición al motor llama.cpp (formato OpenAI). Igual que mykos_gateway_chat_request() de server.py. */
 export function llamaPayload(messages, conversationId, generation, toolSchemas, modelName = LLAMA_MODEL_NAME) {
   const options = isObject(generation?.options) ? generation.options : {};
@@ -412,7 +431,7 @@ export function llamaPayload(messages, conversationId, generation, toolSchemas, 
   const cleaned = messages.filter(isObject).map(cleanAssistantMessage);
   const payload = {
     model: modelName || LLAMA_MODEL_NAME,
-    messages: cleaned.map((item) => pick(item, ["role", "content", "tool_calls", "tool_call_id", "images"])),
+    messages: cleaned.map(formatOpenAIMultimodalMessage),
     stream: false,
     user: `mykos-web-${conversationId}`,
   };
@@ -422,7 +441,10 @@ export function llamaPayload(messages, conversationId, generation, toolSchemas, 
   }
   const effort = text(generation?.effort).trim().toLowerCase();
   if (effort === "off") payload.reasoning_effort = "none";
-  else if (["low", "medium", "high"].includes(effort)) payload.reasoning_effort = effort;
+  else if (["low", "medium", "high"].includes(effort)) {
+    const mLower = String(payload.model || "").toLowerCase();
+    payload.reasoning_effort = effort === "medium" && (mLower.includes("qwen4") || mLower.includes("qwen-4")) ? "low" : effort;
+  }
   if (toolSchemas.length) {
     payload.tools = toolSchemas;
     payload.tool_choice = "auto";

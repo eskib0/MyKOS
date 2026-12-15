@@ -1251,7 +1251,11 @@ def mykos_gateway_chat_request(
     if effort == "off":
         payload["reasoning_effort"] = "none"
     elif effort in {"low", "medium", "high"}:
-        payload["reasoning_effort"] = effort
+        model_ref = str(payload.get("model") or LLAMA_CPP_MODEL_NAME or "").casefold()
+        if effort == "medium" and ("qwen4" in model_ref or "qwen-4" in model_ref):
+            payload["reasoning_effort"] = "low"
+        else:
+            payload["reasoning_effort"] = effort
     if TOOL_SCHEMAS:
         payload["tools"] = TOOL_SCHEMAS
         payload["tool_choice"] = "auto"
@@ -4943,6 +4947,7 @@ class MyKOSHandler(BaseHTTPRequestHandler):
                         "sensitive": sorted(SENSITIVE_TOOL_NAMES),
                         "system_prompt": system_prompt_for_model(selected_model) if selected_model else load_base_system_prompt(),
                         "default_model": default_model,
+                        "supports_vision": bool(selected_model.get("vision_capable", False)),
                     })
                     return
                 if path.endswith("/prepare"):
