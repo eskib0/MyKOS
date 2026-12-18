@@ -105,7 +105,7 @@ PRIVATE_PATH_ROOTS = tuple(path.resolve() for path in (
 ALLOWED_TEXT_EXTENSIONS = {
     ".bat", ".c", ".cc", ".cfg", ".cmake", ".conf", ".cpp", ".css",
     ".csv", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".html", ".ini", ".js",
-    ".json", ".md", ".ps1", ".py", ".sh", ".sql", ".toml", ".txt",
+    ".json", ".md", ".ps1", ".py", ".rs", ".sh", ".sql", ".toml", ".txt",
     ".xml", ".yaml", ".yml",
 }
 
