@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import hashlib
+import base64
 import hmac
 import json
 import mimetypes
@@ -4188,6 +4189,145 @@ def backend_health(check_gateway: bool = False) -> dict[str, Any]:
     return info
 
 
+_FILE_PREVIEW_MAX_TEXT_BYTES = 512 * 1024
+_FILE_PREVIEW_MAX_MEDIA_BYTES = 12 * 1024 * 1024
+_FILE_PREVIEW_BLOCKED_PARTS = {
+    ".ssh", ".gnupg", ".aws", "credentials", "oauth", ".git",
+}
+_FILE_PREVIEW_BLOCKED_NAMES = {
+    ".env", "id_rsa", "id_ed25519", "id_ecdsa", "authorized_keys", "known_hosts",
+}
+_FILE_PREVIEW_BLOCKED_EXTS = {".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"}
+_FILE_PREVIEW_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".bmp"}
+_FILE_PREVIEW_AUDIO_EXTS = {".wav", ".mp3", ".ogg", ".m4a", ".flac"}
+_FILE_PREVIEW_VIDEO_EXTS = {".mp4", ".webm", ".mov"}
+_FILE_PREVIEW_CODE_EXTS = {
+    ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".json", ".yaml", ".yml",
+    ".toml", ".ini", ".cfg", ".conf", ".sh", ".bash", ".zsh", ".ps1", ".bat",
+    ".css", ".scss", ".html", ".htm", ".xml", ".sql", ".rs", ".go", ".c", ".h",
+    ".cpp", ".hpp", ".java", ".kt", ".swift", ".rb", ".php", ".dockerfile",
+}
+
+
+def _file_preview_roots() -> list[tuple[str, Path]]:
+    roots: list[tuple[str, Path]] = []
+    seen: set[Path] = set()
+    candidates: list[tuple[str, Path]] = []
+    try:
+        for item in allowed_root_catalog():
+            candidates.append((str(item.get("name") or "root"), Path(str(item.get("path") or ""))))
+    except Exception:
+        pass
+    candidates.extend([
+        ("mykos", ROOT.parent.parent),
+        ("media", ROOT / "data" / "media"),
+        ("cortex", Path.home() / ".mykos" / "cortex"),
+        ("workspace", Path.home() / ".mykos" / "workspace"),
+    ])
+    for label, p in candidates:
+        try:
+            rp = p.expanduser().resolve()
+        except OSError:
+            continue
+        if rp.is_dir() and rp not in seen:
+            seen.add(rp)
+            roots.append((label, rp))
+    return roots
+
+
+def _is_sensitive_preview_path(target: Path) -> bool:
+    name_low = target.name.lower()
+    if name_low in _FILE_PREVIEW_BLOCKED_NAMES or name_low.startswith(".env."):
+        return True
+    if target.suffix.lower() in _FILE_PREVIEW_BLOCKED_EXTS:
+        return True
+    for part in target.parts:
+        if part.lower() in _FILE_PREVIEW_BLOCKED_PARTS:
+            return True
+    return False
+
+
+def _safe_file_preview(raw_path: str) -> dict[str, Any]:
+    cleaned = raw_path.strip()
+    if cleaned.startswith("file://"):
+        cleaned = urllib.parse.unquote(cleaned[len("file://"):])
+    # Quitar fragmentos de línea tipo #L10-L20
+    if "#" in cleaned and not Path(cleaned).exists():
+        cleaned = cleaned.split("#", 1)[0]
+    cleaned = cleaned.strip().strip("`'\"")
+    if not cleaned or "\x00" in cleaned:
+        raise ApiError("Ruta de archivo no válida.")
+
+    roots = _file_preview_roots()
+    candidate_paths: list[Path] = []
+    p = Path(cleaned).expanduser()
+    if p.is_absolute():
+        candidate_paths.append(p)
+    else:
+        for _, root_path in roots:
+            candidate_paths.append(root_path / cleaned)
+
+    resolved: Path | None = None
+    matched_root: tuple[str, Path] | None = None
+    for cand in candidate_paths:
+        try:
+            rp = cand.resolve()
+        except OSError:
+            continue
+        if not rp.is_file():
+            continue
+        for label, root_path in roots:
+            if rp == root_path or root_path in rp.parents:
+                resolved = rp
+                matched_root = (label, root_path)
+                break
+        if resolved is not None:
+            break
+
+    if resolved is None or matched_root is None:
+        raise ApiError("Archivo no encontrado o fuera de las carpetas autorizadas de MyKOS.")
+    if _is_sensitive_preview_path(resolved):
+        raise ApiError("Acceso bloqueado por seguridad: archivo sensible o de credenciales.")
+
+    stat = resolved.stat()
+    ext = resolved.suffix.lower()
+    mime = mimetypes.guess_type(resolved.name)[0] or "application/octet-stream"
+    rel_label = f"{matched_root[0]}/{resolved.relative_to(matched_root[1]).as_posix()}"
+    base_meta = {
+        "ok": True,
+        "name": resolved.name,
+        "ext": ext,
+        "mime": mime,
+        "size": stat.st_size,
+        "modified_at": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+        "relative_path": rel_label,
+        "absolute_path": str(resolved),
+    }
+
+    if ext in _FILE_PREVIEW_IMAGE_EXTS or ext in _FILE_PREVIEW_AUDIO_EXTS or ext in _FILE_PREVIEW_VIDEO_EXTS:
+        if stat.st_size > _FILE_PREVIEW_MAX_MEDIA_BYTES:
+            raise ApiError(f"El archivo multimedia supera el límite de vista previa ({_FILE_PREVIEW_MAX_MEDIA_BYTES // (1024 * 1024)} MB).")
+        kind = "image" if ext in _FILE_PREVIEW_IMAGE_EXTS else ("audio" if ext in _FILE_PREVIEW_AUDIO_EXTS else "video")
+        b64 = base64.b64encode(resolved.read_bytes()).decode("ascii")
+        return {**base_meta, "kind": kind, "data_url": f"data:{mime};base64,{b64}", "truncated": False}
+
+    raw_bytes = resolved.read_bytes()
+    truncated = len(raw_bytes) > _FILE_PREVIEW_MAX_TEXT_BYTES
+    snippet = raw_bytes[:_FILE_PREVIEW_MAX_TEXT_BYTES]
+    if b"\x00" in snippet[:4096]:
+        raise ApiError("Archivo binario no soportado en vista previa de texto.")
+    text = snippet.decode("utf-8", errors="replace")
+    if ext == ".md":
+        kind = "markdown"
+    elif ext == ".csv":
+        kind = "csv"
+    elif ext in _FILE_PREVIEW_CODE_EXTS:
+        kind = "code"
+    else:
+        kind = "text"
+    return {**base_meta, "kind": kind, "content": text, "truncated": truncated}
+
+
 class MyKOSHandler(BaseHTTPRequestHandler):
     server_version = "MyKOS/1.0"
 
@@ -4289,6 +4429,34 @@ class MyKOSHandler(BaseHTTPRequestHandler):
             activity_id = params.get("activity_id", [""])[0].strip()
             conversation_id = params.get("conversation_id", [""])[0].strip()
             self.send_json(activity_public_view(activity_id, conversation_id))
+            return
+        if path == "/mykos-control/pty/stream":
+            token = self.headers.get("X-MyKOS-Control-Token", "").strip()
+            if not (MYKOS_CONTROL_TOKEN and hmac.compare_digest(token.encode("utf-8"), MYKOS_CONTROL_TOKEN.encode("utf-8"))):
+                self.send_json({"ok": False, "error": "Plano de control no autorizado."}, status=403)
+                return
+            from pty_terminal import get_pty_session
+            session = get_pty_session()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-transform")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+            try:
+                for chunk in session.subscribe():
+                    if chunk is None:
+                        self.wfile.write(b"event: eof\ndata: 1\n\n")
+                        self.wfile.flush()
+                        break
+                    if chunk == b"":
+                        self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
+                        continue
+                    b64 = base64.b64encode(chunk).decode("ascii")
+                    self.wfile.write(f"data: {b64}\n\n".encode("ascii"))
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
             return
         if path == "/mykos-control/media-status":
             token = self.headers.get("X-MyKOS-Control-Token", "").strip()
@@ -4415,6 +4583,58 @@ class MyKOSHandler(BaseHTTPRequestHandler):
                     self.send_json({"ok": False, "error": "El catálogo de memoria no admite parámetros."}, status=400)
                     return
                 self.send_json(memory_catalog())
+                return
+            if path == "/mykos-control/browser-panel/action":
+                token = self.headers.get("X-MyKOS-Control-Token", "").strip()
+                if not (MYKOS_CONTROL_TOKEN and hmac.compare_digest(token.encode("utf-8"), MYKOS_CONTROL_TOKEN.encode("utf-8"))):
+                    self.send_json({"ok": False, "error": "Plano de control no autorizado."}, status=403)
+                    return
+                from browser import BrowserError, panel_browser_action
+                payload = self.read_json() or {}
+                try:
+                    self.send_json(panel_browser_action(payload))
+                except BrowserError as error:
+                    self.send_json({"ok": False, "error": str(error)}, status=400)
+                return
+            if path in {"/mykos-control/pty/start", "/mykos-control/pty/input", "/mykos-control/pty/resize", "/mykos-control/pty/restart", "/mykos-control/pty/stop"}:
+                token = self.headers.get("X-MyKOS-Control-Token", "").strip()
+                if not (MYKOS_CONTROL_TOKEN and hmac.compare_digest(token.encode("utf-8"), MYKOS_CONTROL_TOKEN.encode("utf-8"))):
+                    self.send_json({"ok": False, "error": "Plano de control no autorizado."}, status=403)
+                    return
+                from pty_terminal import get_pty_session
+                payload = self.read_json() or {}
+                session = get_pty_session()
+                op = path.rsplit("/", 1)[-1]
+                if op == "start":
+                    self.send_json(session.ensure_started(payload.get("cols"), payload.get("rows")))
+                elif op == "input":
+                    data = str(payload.get("data") or "")
+                    ok = session.write(data)
+                    self.send_json({"ok": ok})
+                elif op == "resize":
+                    cols = int(payload.get("cols") or 96)
+                    rows = int(payload.get("rows") or 28)
+                    self.send_json(session.resize(cols, rows))
+                elif op == "stop":
+                    session.close()
+                    self.send_json({"ok": True, "stopped": True})
+                else:
+                    self.send_json(session.restart(payload.get("cols"), payload.get("rows")))
+                return
+            if path == "/mykos-control/file-preview":
+                token = self.headers.get("X-MyKOS-Control-Token", "").strip()
+                if not (MYKOS_CONTROL_TOKEN and hmac.compare_digest(token.encode("utf-8"), MYKOS_CONTROL_TOKEN.encode("utf-8"))):
+                    self.send_json({"ok": False, "error": "Plano de control no autorizado."}, status=403)
+                    return
+                payload = self.read_json()
+                raw_path = payload.get("path", "")
+                if not isinstance(raw_path, str) or not raw_path.strip():
+                    self.send_json({"ok": False, "error": "Indica una ruta de archivo válida."}, status=400)
+                    return
+                try:
+                    self.send_json(_safe_file_preview(raw_path))
+                except ApiError as error:
+                    self.send_json({"ok": False, "error": str(error)}, status=400)
                 return
             if path in {"/mykos-control/library/list", "/mykos-control/library/search", "/mykos-control/library/preview"}:
                 token = self.headers.get("X-MyKOS-Control-Token", "").strip()

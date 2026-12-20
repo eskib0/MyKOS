@@ -2990,6 +2990,39 @@ function renderChatMessageMarkdown(container, rawContent) {
     pre.appendChild(code);
     container.appendChild(pre);
   }
+  enhanceChatFileChips(container);
+}
+
+const _PREVIEWABLE_FILE_RE = /^(?:file:\/\/)?(?:~\/|\/|\.\.?\/|[A-Za-z0-9._-]+\/)*[A-Za-z0-9._\-\s]+\.(?:md|py|js|mjs|cjs|ts|tsx|jsx|json|ya?ml|toml|ini|sh|css|html?|csv|txt|log|png|jpe?g|webp|gif|svg|wav|mp3|ogg|m4a|mp4|webm|rs|go|c|h|cpp|hpp)(?:#L\d+(?:-L?\d+)?)?$/i;
+
+function enhanceChatFileChips(container) {
+  if (!container) return;
+  // 1) Enlaces file://
+  for (const a of Array.from(container.querySelectorAll('a[href^="file://"]'))) {
+    const rawHref = a.getAttribute("href") || "";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chat-file-chip";
+    btn.dataset.filePath = rawHref;
+    btn.title = `Abrir en panel lateral: ${rawHref}`;
+    btn.textContent = `📄 ${a.textContent || rawHref.split("/").pop()}`;
+    a.replaceWith(btn);
+  }
+  // 2) Código inline que represente una ruta de archivo válida (sin tocar bloques <pre>)
+  for (const codeEl of Array.from(container.querySelectorAll("code"))) {
+    if (codeEl.closest("pre")) continue;
+    const raw = (codeEl.textContent || "").trim();
+    if (!raw || raw.length > 260 || raw.includes("\n") || /^https?:\/\//i.test(raw)) continue;
+    if (!_PREVIEWABLE_FILE_RE.test(raw)) continue;
+    const base = raw.split("#")[0].split("/").pop() || raw;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chat-file-chip";
+    btn.dataset.filePath = raw;
+    btn.title = `Abrir en panel lateral: ${raw}`;
+    btn.textContent = `📄 ${base}`;
+    codeEl.replaceWith(btn);
+  }
 }
 
 function addBubble(role, content, isError = false, sources = [], createdAt = "", messageId = "", model = "", meta = "", telemetry = null) {
@@ -6972,13 +7005,141 @@ async function runTerminalCommand(command) {
   }
 }
 
-function toggleRightSidebar() {
-  if (elements.rightSidebar) {
-    const isOpen = elements.rightSidebar.classList.toggle("open");
-    document.querySelector(".app-shell")?.classList.toggle("right-sidebar-open", isOpen);
-    if (isOpen) {
-      setTimeout(() => elements.terminalInput?.focus(), 150);
+// --- Super Panel lateral derecho estilo Antigravity (barra única de pestañas cerrables) ---
+const spState = {
+  activeTab: "files", // "files" | "terminal" | "browser"
+  openFiles: [], // [{ path, data, rawMode }]
+  activeFilePath: "",
+  terminalOpen: false,
+  browserOpen: false,
+  browserUrl: "",
+  width: (() => {
+    try {
+      const n = Number(localStorage.getItem("mykos-superpanel-width"));
+      return Number.isFinite(n) && n >= 340 ? n : 520;
+    } catch { return 520; }
+  })(),
+  expanded: false,
+};
+
+function _applySuperPanelWidth() {
+  if (!elements.rightSidebar) return;
+  const maxW = Math.max(360, Math.round(window.innerWidth * 0.72));
+  const w = spState.expanded ? Math.min(maxW, Math.round(window.innerWidth * 0.58)) : Math.max(340, Math.min(maxW, spState.width));
+  elements.rightSidebar.style.width = `${w}px`;
+}
+
+function setSuperPanelTab(tab) {
+  spState.activeTab = ["files", "terminal", "browser"].includes(tab) ? tab : "files";
+  if (spState.activeTab === "terminal") spState.terminalOpen = true;
+  if (spState.activeTab === "browser") spState.browserOpen = true;
+  const paneFiles = document.getElementById("sp-pane-files");
+  const paneTerm = document.getElementById("sp-pane-terminal");
+  const paneBrowser = document.getElementById("sp-pane-browser");
+  const clearBtn = document.getElementById("terminal-clear-btn");
+  const restartBtn = document.getElementById("terminal-restart-btn");
+
+  const isFiles = spState.activeTab === "files";
+  const isTerm = spState.activeTab === "terminal";
+  const isBrowser = spState.activeTab === "browser";
+
+  if (paneFiles) paneFiles.hidden = !isFiles;
+  if (paneTerm) paneTerm.hidden = !isTerm;
+  if (paneBrowser) paneBrowser.hidden = !isBrowser;
+  if (clearBtn) clearBtn.hidden = !isTerm;
+  if (restartBtn) restartBtn.hidden = !isTerm;
+
+  _renderSuperPanelTabs();
+
+  if (isTerm && elements.rightSidebar?.classList.contains("open")) {
+    void ensurePtyTerminalConnected();
+    setTimeout(() => { _fitPtyTerminal(); _ptyTerm?.focus(); }, 60);
+    setTimeout(() => { _fitPtyTerminal(); }, 320);
+  }
+}
+
+async function closeSuperPanelTerminalTab() {
+  spState.terminalOpen = false;
+  if (_ptySource) {
+    try { _ptySource.close(); } catch {}
+    _ptySource = null;
+  }
+  if (_ptyResizeObserver) {
+    try { _ptyResizeObserver.disconnect(); } catch {}
+    _ptyResizeObserver = null;
+  }
+  if (_ptyTerm) {
+    try { _ptyTerm.dispose(); } catch {}
+    _ptyTerm = null;
+  }
+  _ptyFit = null;
+  _ptyConnected = false;
+  const host = document.getElementById("pty-xterm-host");
+  if (host) host.innerHTML = "";
+  try {
+    await fetch("/api/pty/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  } catch {}
+  if (spState.activeTab === "terminal") {
+    if (spState.openFiles.length) {
+      spState.activeFilePath = spState.openFiles[spState.openFiles.length - 1].path;
+      setSuperPanelTab("files");
+      _renderActiveSuperPanelFile();
+    } else if (spState.browserOpen) {
+      setSuperPanelTab("browser");
+    } else {
+      setSuperPanelTab("files");
+      _renderActiveSuperPanelFile();
     }
+  } else {
+    _renderSuperPanelTabs();
+  }
+}
+
+function closeSuperPanelBrowserTab() {
+  spState.browserOpen = false;
+  spState.browserUrl = "";
+  const img = document.getElementById("sp-browser-img");
+  const empty = document.getElementById("sp-browser-empty");
+  const inp = document.getElementById("sp-browser-url");
+  if (img) { img.removeAttribute("src"); img.hidden = true; }
+  if (empty) empty.hidden = false;
+  if (inp) inp.value = "";
+  void fetch("/api/browser-panel/action", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ op: "close" }),
+  }).catch(() => {});
+  if (spState.activeTab === "browser") {
+    if (spState.openFiles.length) {
+      spState.activeFilePath = spState.openFiles[spState.openFiles.length - 1].path;
+      setSuperPanelTab("files");
+      _renderActiveSuperPanelFile();
+    } else if (spState.terminalOpen) {
+      setSuperPanelTab("terminal");
+    } else {
+      setSuperPanelTab("files");
+      _renderActiveSuperPanelFile();
+    }
+  } else {
+    _renderSuperPanelTabs();
+  }
+}
+
+function openRightSidebar(tab = null) {
+  if (!elements.rightSidebar) return;
+  _applySuperPanelWidth();
+  if (tab) setSuperPanelTab(tab);
+  else setSuperPanelTab(spState.activeTab);
+  elements.rightSidebar.classList.add("open");
+  document.querySelector(".app-shell")?.classList.add("right-sidebar-open");
+}
+
+function toggleRightSidebar() {
+  if (!elements.rightSidebar) return;
+  if (elements.rightSidebar.classList.contains("open")) {
+    closeRightSidebar();
+  } else {
+    openRightSidebar();
   }
 }
 
@@ -6988,6 +7149,671 @@ function closeRightSidebar() {
     document.querySelector(".app-shell")?.classList.remove("right-sidebar-open");
   }
 }
+
+function _formatFileBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function _parseCsvRows(text) {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i += 1; }
+      else if (ch === '"') inQuotes = false;
+      else cell += ch;
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(cell); cell = "";
+    } else if (ch === "\n") {
+      row.push(cell); rows.push(row); row = []; cell = "";
+    } else if (ch !== "\r") {
+      cell += ch;
+    }
+  }
+  if (cell.length || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+function _renderSuperPanelTabs() {
+  const strip = document.getElementById("sp-unified-tabs");
+  if (!strip) return;
+  strip.replaceChildren();
+
+  const makeTab = ({ icon, title, tooltip, active, onSelect, onClose }) => {
+    const tab = document.createElement("div");
+    tab.className = `sp-utab${active ? " active" : ""}`;
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", String(Boolean(active)));
+    tab.title = tooltip || title;
+    const lbl = document.createElement("span");
+    lbl.className = "sp-utab-label";
+    lbl.textContent = `${icon} ${title}`;
+    tab.appendChild(lbl);
+    tab.addEventListener("click", onSelect);
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "sp-utab-close";
+    closeBtn.textContent = "×";
+    closeBtn.title = `Cerrar ${title}`;
+    closeBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      onClose();
+    });
+    tab.appendChild(closeBtn);
+    strip.appendChild(tab);
+  };
+
+  for (const entry of spState.openFiles) {
+    makeTab({
+      icon: "📄",
+      title: entry.data?.name || entry.path.split("/").pop(),
+      tooltip: entry.data?.relative_path || entry.path,
+      active: spState.activeTab === "files" && entry.path === spState.activeFilePath,
+      onSelect: () => {
+        spState.activeFilePath = entry.path;
+        setSuperPanelTab("files");
+        _renderActiveSuperPanelFile();
+      },
+      onClose: () => {
+        spState.openFiles = spState.openFiles.filter((f) => f.path !== entry.path);
+        if (spState.activeFilePath === entry.path) {
+          spState.activeFilePath = spState.openFiles.length ? spState.openFiles[spState.openFiles.length - 1].path : "";
+        }
+        if (!spState.openFiles.length && spState.activeTab === "files") {
+          if (spState.terminalOpen) setSuperPanelTab("terminal");
+          else if (spState.browserOpen) setSuperPanelTab("browser");
+        }
+        _renderSuperPanelTabs();
+        _renderActiveSuperPanelFile();
+      },
+    });
+  }
+
+  if (spState.terminalOpen) {
+    makeTab({
+      icon: "💻",
+      title: "Terminal",
+      tooltip: "Terminal Bash PTY (cerrar × detiene el proceso)",
+      active: spState.activeTab === "terminal",
+      onSelect: () => setSuperPanelTab("terminal"),
+      onClose: () => { void closeSuperPanelTerminalTab(); },
+    });
+  }
+
+  if (spState.browserOpen) {
+    let hostLabel = "Navegador";
+    if (spState.browserUrl) {
+      try { hostLabel = new URL(spState.browserUrl).host || "Navegador"; } catch {}
+    }
+    makeTab({
+      icon: "🌐",
+      title: hostLabel,
+      tooltip: spState.browserUrl || "Navegador integrado",
+      active: spState.activeTab === "browser",
+      onSelect: () => setSuperPanelTab("browser"),
+      onClose: () => closeSuperPanelBrowserTab(),
+    });
+  }
+
+  if (!strip.children.length) {
+    const empty = document.createElement("span");
+    empty.className = "sp-utab-empty";
+    empty.textContent = "Sin pestañas abiertas";
+    strip.appendChild(empty);
+  }
+}
+
+function _renderCodeWithLines(container, text) {
+  const table = document.createElement("table");
+  table.className = "sp-code-table";
+  const tbody = document.createElement("tbody");
+  const lines = String(text ?? "").replace(/\r\n/g, "\n").split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const tr = document.createElement("tr");
+    const tdLn = document.createElement("td");
+    tdLn.className = "ln";
+    tdLn.textContent = String(i + 1);
+    const tdCode = document.createElement("td");
+    tdCode.className = "code";
+    tdCode.textContent = lines[i];
+    tr.append(tdLn, tdCode);
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  container.appendChild(table);
+}
+
+function _renderActiveSuperPanelFile() {
+  const toolbar = document.getElementById("sp-file-toolbar");
+  const pathEl = document.getElementById("sp-file-path");
+  const statsEl = document.getElementById("sp-file-stats");
+  const rawBtn = document.getElementById("sp-btn-raw");
+  const copyContentBtn = document.getElementById("sp-btn-copy-content");
+  const viewer = document.getElementById("sp-file-viewer");
+  if (!viewer) return;
+
+  const entry = spState.openFiles.find((f) => f.path === spState.activeFilePath);
+  if (!entry || !entry.data) {
+    if (toolbar) toolbar.hidden = true;
+    viewer.innerHTML = `<div class="sp-empty-state"><div class="sp-empty-icon">📄</div><strong>Visor de archivos y artefactos</strong><p>Pincha en cualquier archivo mencionado en el chat (<code>.md</code>, código, <code>.csv</code>, imágenes o audio) o escribe una ruta arriba para abrirlo aquí sin salir de la conversación.</p></div>`;
+    return;
+  }
+
+  const d = entry.data;
+  if (toolbar) toolbar.hidden = false;
+  if (pathEl) {
+    pathEl.textContent = d.relative_path || d.name;
+    pathEl.title = d.absolute_path || d.relative_path || d.name;
+  }
+  if (statsEl) {
+    const mod = d.modified_at ? new Date(d.modified_at).toLocaleString("es-ES", { hour12: false }) : "";
+    statsEl.textContent = `${_formatFileBytes(d.size)}${mod ? " · " + mod : ""}`;
+  }
+  const supportsRaw = d.kind === "markdown" || d.kind === "csv";
+  if (rawBtn) {
+    rawBtn.hidden = !supportsRaw;
+    rawBtn.textContent = entry.rawMode ? "Vista" : "Raw";
+    rawBtn.classList.toggle("active", Boolean(entry.rawMode));
+  }
+  if (copyContentBtn) {
+    copyContentBtn.hidden = typeof d.content !== "string";
+  }
+
+  viewer.replaceChildren();
+  if (d.truncated) {
+    const banner = document.createElement("div");
+    banner.className = "sp-truncated-banner";
+    banner.textContent = "Archivo grande: mostrando los primeros 512 KB por rendimiento.";
+    viewer.appendChild(banner);
+  }
+
+  if (d.kind === "image" && d.data_url) {
+    const wrap = document.createElement("div");
+    wrap.className = "sp-media-wrap";
+    const img = document.createElement("img");
+    img.className = "sp-media-img";
+    img.src = d.data_url;
+    img.alt = d.name;
+    img.addEventListener("click", () => img.classList.toggle("zoomed"));
+    wrap.appendChild(img);
+    viewer.appendChild(wrap);
+  } else if (d.kind === "audio" && d.data_url) {
+    const wrap = document.createElement("div");
+    wrap.className = "sp-media-wrap";
+    const audio = document.createElement("audio");
+    audio.className = "sp-media-audio";
+    audio.controls = true;
+    audio.src = d.data_url;
+    wrap.appendChild(audio);
+    viewer.appendChild(wrap);
+  } else if (d.kind === "video" && d.data_url) {
+    const wrap = document.createElement("div");
+    wrap.className = "sp-media-wrap";
+    const video = document.createElement("video");
+    video.className = "sp-media-video";
+    video.controls = true;
+    video.src = d.data_url;
+    wrap.appendChild(video);
+    viewer.appendChild(wrap);
+  } else if (d.kind === "markdown" && !entry.rawMode) {
+    const mdWrap = document.createElement("div");
+    renderChatMessageMarkdown(mdWrap, d.content || "");
+    viewer.appendChild(mdWrap);
+  } else if (d.kind === "csv" && !entry.rawMode) {
+    const rows = _parseCsvRows(d.content || "");
+    const table = document.createElement("table");
+    table.className = "sp-csv-table";
+    if (rows.length) {
+      const thead = document.createElement("thead");
+      const trh = document.createElement("tr");
+      for (const h of rows[0]) {
+        const th = document.createElement("th");
+        th.textContent = h;
+        trh.appendChild(th);
+      }
+      thead.appendChild(trh);
+      table.appendChild(thead);
+      const tbody = document.createElement("tbody");
+      for (let r = 1; r < Math.min(rows.length, 500); r += 1) {
+        const tr = document.createElement("tr");
+        for (const c of rows[r]) {
+          const td = document.createElement("td");
+          td.textContent = c;
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+      table.appendChild(tbody);
+    }
+    viewer.appendChild(table);
+  } else {
+    _renderCodeWithLines(viewer, d.content || "");
+  }
+}
+
+async function openFileInSuperPanel(filePath, { forceReload = false } = {}) {
+  const clean = String(filePath || "").trim();
+  if (!clean) return;
+  openRightSidebar("files");
+  const viewer = document.getElementById("sp-file-viewer");
+  const existing = spState.openFiles.find((f) => f.path === clean || f.data?.absolute_path === clean || f.data?.relative_path === clean);
+  if (existing && !forceReload) {
+    spState.activeFilePath = existing.path;
+    _renderSuperPanelTabs();
+    _renderActiveSuperPanelFile();
+    return;
+  }
+  if (viewer) {
+    viewer.innerHTML = `<div class="sp-empty-state"><div class="sp-empty-icon">⏳</div><strong>Cargando archivo…</strong><p><code>${clean.replace(/[<>&]/g, "")}</code></p></div>`;
+  }
+  try {
+    const data = await api(`/api/file-preview?path=${encodeURIComponent(clean)}`);
+    const key = data.absolute_path || clean;
+    const match = spState.openFiles.find((f) => f.path === key);
+    if (match) {
+      match.data = data;
+    } else {
+      spState.openFiles.push({ path: key, data, rawMode: false });
+      if (spState.openFiles.length > 12) spState.openFiles.shift();
+    }
+    spState.activeFilePath = key;
+    const inp = document.getElementById("sp-open-input");
+    if (inp) inp.value = data.relative_path || clean;
+    _renderSuperPanelTabs();
+    _renderActiveSuperPanelFile();
+  } catch (error) {
+    if (viewer) {
+      viewer.innerHTML = `<div class="sp-error-box"><strong>No se pudo abrir el archivo</strong><br>${String(error?.message || error).replace(/[<>&]/g, "")}</div>`;
+    }
+  }
+}
+
+// Eventos del Super Panel
+document.getElementById("sp-tab-files")?.addEventListener("click", () => setSuperPanelTab("files"));
+document.getElementById("sp-tab-terminal")?.addEventListener("click", () => setSuperPanelTab("terminal"));
+document.getElementById("sp-tab-browser")?.addEventListener("click", () => setSuperPanelTab("browser"));
+
+// --- Terminal PTY real (xterm.js + SSE + POST input/resize) ---
+let _ptyTerm = null;
+let _ptyFit = null;
+let _ptySource = null;
+let _ptyConnected = false;
+let _ptyResizeObserver = null;
+
+function _sendPtyInput(data) {
+  if (!data) return;
+  void fetch("/api/pty/input", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ data }),
+  }).catch(() => {});
+}
+
+function _fitPtyTerminal() {
+  if (!_ptyTerm || !_ptyFit) return;
+  try {
+    _ptyFit.fit();
+    const cols = _ptyTerm.cols || 96;
+    const rows = _ptyTerm.rows || 28;
+    void fetch("/api/pty/resize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cols, rows }),
+    }).catch(() => {});
+  } catch {}
+}
+
+function _connectPtyStream() {
+  if (_ptySource) {
+    try { _ptySource.close(); } catch {}
+    _ptySource = null;
+  }
+  const src = new EventSource("/api/pty/stream");
+  _ptySource = src;
+  src.onmessage = (ev) => {
+    if (!_ptyTerm || !ev.data) return;
+    try {
+      const bin = atob(ev.data);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      _ptyTerm.write(bytes);
+    } catch {}
+  };
+  src.addEventListener("eof", () => {
+    _ptyTerm?.writeln("\r\n\x1b[33m[Sesión finalizada. Pulsa ↻ para reiniciar Bash]\x1b[0m");
+  });
+}
+
+async function ensurePtyTerminalConnected() {
+  const host = document.getElementById("pty-xterm-host");
+  if (!host || typeof window.Terminal === "undefined") return;
+  if (!_ptyTerm) {
+    _ptyTerm = new window.Terminal({
+      cursorBlink: true,
+      fontSize: 13,
+      lineHeight: 1.18,
+      fontFamily: '"Ubuntu Mono", "DejaVu Sans Mono", "Liberation Mono", monospace',
+      theme: {
+        background: "#070b11",
+        foreground: "#e2e8f0",
+        cursor: "#38bdf8",
+        selectionBackground: "rgba(56, 189, 248, 0.28)",
+      },
+      scrollback: 5000,
+    });
+    if (window.FitAddon?.FitAddon) {
+      _ptyFit = new window.FitAddon.FitAddon();
+      _ptyTerm.loadAddon(_ptyFit);
+    }
+    _ptyTerm.open(host);
+    _ptyTerm.onData((data) => _sendPtyInput(data));
+    if (typeof ResizeObserver !== "undefined") {
+      _ptyResizeObserver = new ResizeObserver(() => {
+        if (spState.activeTab === "terminal" && elements.rightSidebar?.classList.contains("open")) {
+          _fitPtyTerminal();
+        }
+      });
+      _ptyResizeObserver.observe(host);
+    }
+  }
+  if (_ptyConnected) return;
+  _ptyConnected = true;
+  try { _ptyFit?.fit(); } catch {}
+  const cols = _ptyTerm.cols || 96;
+  const rows = _ptyTerm.rows || 28;
+  try {
+    const started = await api("/api/pty/start", {
+      method: "POST",
+      body: JSON.stringify({ cols, rows }),
+    });
+    if (started?.buffer_b64) {
+      const bin = atob(started.buffer_b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      _ptyTerm.write(bytes);
+    }
+    _connectPtyStream();
+  } catch (err) {
+    _ptyConnected = false;
+    _ptyTerm.writeln(`\x1b[31mError conectando PTY: ${err?.message || err}\x1b[0m`);
+  }
+}
+
+document.getElementById("terminal-clear-btn")?.addEventListener("click", () => {
+  if (_ptyTerm) _ptyTerm.clear();
+});
+
+document.getElementById("terminal-restart-btn")?.addEventListener("click", async () => {
+  await ensurePtyTerminalConnected();
+  if (_ptyTerm) _ptyTerm.clear();
+  try {
+    await api("/api/pty/restart", {
+      method: "POST",
+      body: JSON.stringify({ cols: _ptyTerm?.cols || 96, rows: _ptyTerm?.rows || 28 }),
+    });
+    _connectPtyStream();
+    _ptyTerm?.focus();
+  } catch {}
+});
+
+for (const chip of document.querySelectorAll(".pty-chip")) {
+  chip.addEventListener("click", async () => {
+    await ensurePtyTerminalConnected();
+    const cmd = chip.dataset.cmd || "";
+    if (cmd) {
+      _sendPtyInput(cmd + "\n");
+      _ptyTerm?.focus();
+    }
+  });
+}
+
+// --- Pestaña Navegador real Chromium (CDP interactivo) ---
+let _spBrowserViewport = { w: 1024, h: 768 };
+let _spBrowserBusy = false;
+
+function _normalizeBrowserUrl(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (/^https?:\/\//i.test(s)) return s;
+  if (/^(localhost|127\.0\.0\.1|\d+\.\d+\.\d+\.\d+)(:\d+)?/i.test(s)) return `http://${s}`;
+  return `https://${s}`;
+}
+
+function _desiredBrowserViewport() {
+  const stage = document.getElementById("sp-browser-stage");
+  const r = stage?.getBoundingClientRect();
+  const w = r && r.width > 360 ? Math.min(1280, Math.round(r.width * 1.45)) : 1024;
+  const h = r && r.height > 320 ? Math.min(1000, Math.round(r.height * 1.45)) : 768;
+  return { w, h };
+}
+
+function _paintBrowserFrame(res) {
+  const img = document.getElementById("sp-browser-img");
+  const empty = document.getElementById("sp-browser-empty");
+  const inp = document.getElementById("sp-browser-url");
+  if (res?.url) {
+    spState.browserUrl = res.url;
+    if (inp && document.activeElement !== inp) inp.value = res.url;
+  }
+  if (res?.width && res?.height) {
+    _spBrowserViewport = { w: res.width, h: res.height };
+  }
+  if (img && res?.image_b64) {
+    img.src = `data:image/jpeg;base64,${res.image_b64}`;
+    img.hidden = false;
+    if (empty) empty.hidden = true;
+  }
+  _renderSuperPanelTabs();
+}
+
+async function _runBrowserPanelAction(payload) {
+  const busyEl = document.getElementById("sp-browser-busy");
+  _spBrowserBusy = true;
+  if (busyEl) busyEl.hidden = false;
+  try {
+    const vp = _desiredBrowserViewport();
+    const res = await api("/api/browser-panel/action", {
+      method: "POST",
+      body: JSON.stringify({ width: vp.w, height: vp.h, ...payload }),
+    });
+    _paintBrowserFrame(res);
+  } catch (err) {
+    const empty = document.getElementById("sp-browser-empty");
+    if (empty && document.getElementById("sp-browser-img")?.hidden) {
+      empty.innerHTML = `<div class="sp-error-box"><strong>Error del navegador</strong><br>${String(err?.message || err).replace(/[<>&]/g, "")}</div>`;
+    }
+  } finally {
+    _spBrowserBusy = false;
+    if (busyEl) busyEl.hidden = true;
+  }
+}
+
+function openUrlInSuperPanelBrowser(rawUrl) {
+  const url = _normalizeBrowserUrl(rawUrl);
+  if (!url) return;
+  spState.browserOpen = true;
+  spState.browserUrl = url;
+  openRightSidebar("browser");
+  const inp = document.getElementById("sp-browser-url");
+  if (inp) inp.value = url;
+  _renderSuperPanelTabs();
+  void _runBrowserPanelAction({ op: "open", url });
+}
+
+document.getElementById("sp-browser-form")?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const v = document.getElementById("sp-browser-url")?.value || "";
+  if (v.trim()) openUrlInSuperPanelBrowser(v);
+});
+document.getElementById("sp-browser-back")?.addEventListener("click", () => {
+  if (!_spBrowserBusy) void _runBrowserPanelAction({ op: "back" });
+});
+document.getElementById("sp-browser-reload")?.addEventListener("click", () => {
+  if (!_spBrowserBusy) void _runBrowserPanelAction({ op: "reload" });
+});
+document.getElementById("sp-browser-external")?.addEventListener("click", () => {
+  const v = document.getElementById("sp-browser-url")?.value || spState.browserUrl || "";
+  const url = _normalizeBrowserUrl(v);
+  if (url) window.open(url, "_blank", "noopener,noreferrer");
+});
+
+(() => {
+  const img = document.getElementById("sp-browser-img");
+  if (!img) return;
+  const toCoords = (ev) => {
+    const r = img.getBoundingClientRect();
+    const x = ((ev.clientX - r.left) / Math.max(1, r.width)) * _spBrowserViewport.w;
+    const y = ((ev.clientY - r.top) / Math.max(1, r.height)) * _spBrowserViewport.h;
+    return { x: Math.round(x), y: Math.round(y) };
+  };
+  img.addEventListener("click", (ev) => {
+    img.focus();
+    if (_spBrowserBusy) return;
+    const { x, y } = toCoords(ev);
+    void _runBrowserPanelAction({ op: "click", x, y });
+  });
+  let wheelTimer = 0;
+  let wheelAcc = 0;
+  let wheelPos = { x: 512, y: 384 };
+  img.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    wheelAcc += ev.deltaY;
+    wheelPos = toCoords(ev);
+    if (!wheelTimer) {
+      wheelTimer = window.setTimeout(() => {
+        const dy = wheelAcc;
+        wheelAcc = 0;
+        wheelTimer = 0;
+        if (!_spBrowserBusy) void _runBrowserPanelAction({ op: "scroll", x: wheelPos.x, y: wheelPos.y, delta_y: dy });
+      }, 120);
+    }
+  }, { passive: false });
+  img.addEventListener("keydown", (ev) => {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (["Enter", "Backspace", "Tab", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "PageDown", "PageUp"].includes(ev.key)) {
+      ev.preventDefault();
+      if (!_spBrowserBusy) void _runBrowserPanelAction({ op: "key", key: ev.key });
+    } else if (ev.key.length === 1) {
+      ev.preventDefault();
+      if (!_spBrowserBusy) void _runBrowserPanelAction({ op: "type", text: ev.key });
+    }
+  });
+})();
+document.getElementById("sp-expand-btn")?.addEventListener("click", () => {
+  spState.expanded = !spState.expanded;
+  _applySuperPanelWidth();
+});
+document.getElementById("sp-open-form")?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const v = document.getElementById("sp-open-input")?.value || "";
+  if (v.trim()) void openFileInSuperPanel(v.trim(), { forceReload: true });
+});
+document.getElementById("sp-btn-raw")?.addEventListener("click", () => {
+  const entry = spState.openFiles.find((f) => f.path === spState.activeFilePath);
+  if (!entry) return;
+  entry.rawMode = !entry.rawMode;
+  _renderActiveSuperPanelFile();
+});
+document.getElementById("sp-btn-copy-path")?.addEventListener("click", async (e) => {
+  const entry = spState.openFiles.find((f) => f.path === spState.activeFilePath);
+  const txt = entry?.data?.absolute_path || entry?.path || "";
+  if (!txt) return;
+  try {
+    await navigator.clipboard.writeText(txt);
+    const btn = e.currentTarget;
+    btn.textContent = "✓ Ruta";
+    setTimeout(() => { btn.textContent = "Ruta"; }, 1200);
+  } catch {}
+});
+document.getElementById("sp-btn-copy-content")?.addEventListener("click", async (e) => {
+  const entry = spState.openFiles.find((f) => f.path === spState.activeFilePath);
+  if (typeof entry?.data?.content !== "string") return;
+  try {
+    await navigator.clipboard.writeText(entry.data.content);
+    const btn = e.currentTarget;
+    btn.textContent = "✓ Copiado";
+    setTimeout(() => { btn.textContent = "Copiar"; }, 1200);
+  } catch {}
+});
+document.getElementById("sp-btn-download")?.addEventListener("click", () => {
+  const entry = spState.openFiles.find((f) => f.path === spState.activeFilePath);
+  if (!entry?.data) return;
+  const a = document.createElement("a");
+  a.download = entry.data.name || "archivo";
+  if (entry.data.data_url) {
+    a.href = entry.data.data_url;
+  } else {
+    const blob = new Blob([entry.data.content || ""], { type: entry.data.mime || "text/plain;charset=utf-8" });
+    a.href = URL.createObjectURL(blob);
+  }
+  a.click();
+});
+document.getElementById("sp-btn-reload")?.addEventListener("click", () => {
+  if (spState.activeFilePath) void openFileInSuperPanel(spState.activeFilePath, { forceReload: true });
+});
+
+// Delegación global de clics en chips de archivo dentro del chat o del propio visor
+document.addEventListener("click", (e) => {
+  const chip = e.target?.closest?.(".chat-file-chip");
+  if (!chip || !chip.dataset.filePath) return;
+  e.preventDefault();
+  void openFileInSuperPanel(chip.dataset.filePath);
+});
+
+// Borde izquierdo arrastrable para redimensionar el Super Panel
+(() => {
+  const resizer = document.getElementById("right-sidebar-resizer");
+  const sidebar = elements.rightSidebar;
+  if (!resizer || !sidebar) return;
+  let resizing = false;
+  resizer.addEventListener("pointerdown", (e) => {
+    resizing = true;
+    spState.expanded = false;
+    sidebar.classList.add("resizing");
+    resizer.setPointerCapture(e.pointerId);
+  });
+  resizer.addEventListener("pointermove", (e) => {
+    if (!resizing) return;
+    const maxW = Math.max(360, Math.round(window.innerWidth * 0.72));
+    spState.width = Math.max(340, Math.min(maxW, Math.round(window.innerWidth - e.clientX)));
+    sidebar.style.width = `${spState.width}px`;
+  });
+  const endResize = () => {
+    if (!resizing) return;
+    resizing = false;
+    sidebar.classList.remove("resizing");
+    try { localStorage.setItem("mykos-superpanel-width", String(spState.width)); } catch {}
+  };
+  resizer.addEventListener("pointerup", endResize);
+  resizer.addEventListener("pointercancel", endResize);
+  window.addEventListener("resize", () => {
+    if (sidebar.classList.contains("open")) _applySuperPanelWidth();
+  });
+})();
+
+// Atajos estilo Antigravity: Esc cierra el Super Panel; Ctrl+` alterna la Terminal
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && elements.rightSidebar?.classList.contains("open")) {
+    closeRightSidebar();
+  } else if (e.ctrlKey && (e.key === "`" || e.code === "Backquote")) {
+    e.preventDefault();
+    if (elements.rightSidebar?.classList.contains("open") && spState.activeTab === "terminal") {
+      closeRightSidebar();
+    } else {
+      openRightSidebar("terminal");
+    }
+  }
+});
+
+setSuperPanelTab(spState.activeTab);
 
 elements.rightSidebarToggle?.addEventListener("click", toggleRightSidebar);
 elements.rightSidebarClose?.addEventListener("click", closeRightSidebar);

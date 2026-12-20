@@ -7,7 +7,8 @@
   <link rel="manifest" href="/static/manifest.json">
   <title>MyKOS · MyKOS</title>
   <link rel="icon" type="image/jpeg" href="/static/logo-mykos.jpg?v=20260924-1">
-  <link rel="stylesheet" href="/static/styles.css?v=20261220-muse-igorito">
+  <link rel="stylesheet" href="/static/xterm.min.css">
+  <link rel="stylesheet" href="/static/styles.css?v=20261220-superpanel-cdp">
 </head>
 <body>
   <div class="app-shell">
@@ -476,12 +477,12 @@
           </div>
         </div>
         <div class="chat-header-right">
-          <button id="right-sidebar-toggle" class="right-sidebar-toggle-btn" type="button" title="Terminal Bash">
+          <button id="right-sidebar-toggle" class="right-sidebar-toggle-btn" type="button" title="Abrir / cerrar Panel (Archivos, Terminal y Navegador)">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="4 17 10 11 4 5"></polyline>
-              <line x1="12" y1="19" x2="20" y2="19"></line>
+              <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+              <line x1="15" y1="3" x2="15" y2="21"></line>
             </svg>
-            <span>Terminal</span>
+            <span>Panel</span>
           </button>
         </div>
       </header>
@@ -1463,64 +1464,94 @@
       </section>
     </main>
 
-    <!-- Panel lateral derecho retráctil y extensible: Terminal Bash -->
-    <aside id="right-sidebar" class="right-sidebar" aria-label="Terminal Bash">
-      <div class="right-sidebar-header">
-        <div class="right-sidebar-title">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="4 17 10 11 4 5"></polyline>
-            <line x1="12" y1="19" x2="20" y2="19"></line>
-          </svg>
-          <span>Terminal Bash</span>
-          <span class="terminal-badge">MyKOS Linux</span>
-        </div>
-        <div class="right-sidebar-actions">
-          <button id="terminal-clear-btn" class="terminal-action-btn" type="button" title="Limpiar pantalla">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="3 6 5 6 21 6"></polyline>
-              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-            </svg>
-            <span>Limpiar</span>
-          </button>
-          <button id="right-sidebar-close" class="right-sidebar-close" type="button" title="Cerrar panel">✕</button>
+    <!-- Super Panel lateral derecho estilo Antigravity: Archivos + Terminal Bash unificados -->
+    <aside id="right-sidebar" class="right-sidebar" aria-label="Panel lateral de Archivos y Terminal">
+      <div id="right-sidebar-resizer" class="right-sidebar-resizer" title="Arrastra para ajustar el ancho del panel"></div>
+      <div class="right-sidebar-header superpanel-header">
+        <div id="sp-unified-tabs" class="sp-unified-tabs" role="tablist" aria-label="Pestañas abiertas del panel"></div>
+        <div class="right-sidebar-actions sp-header-launchers">
+          <button id="sp-tab-files" class="sp-launch-btn" type="button" title="Abrir buscador de archivos">📄</button>
+          <button id="sp-tab-terminal" class="sp-launch-btn" type="button" title="Abrir Terminal Bash PTY (Ctrl+`)">💻</button>
+          <button id="sp-tab-browser" class="sp-launch-btn" type="button" title="Abrir Navegador integrado">🌐</button>
+          <button id="terminal-restart-btn" class="terminal-action-btn" type="button" title="Reiniciar sesión Bash PTY" hidden>↻</button>
+          <button id="terminal-clear-btn" class="terminal-action-btn" type="button" title="Limpiar pantalla de la terminal" hidden>⌫</button>
+          <button id="sp-expand-btn" class="right-sidebar-close" type="button" title="Alternar ancho ampliado">⤢</button>
+          <button id="right-sidebar-close" class="right-sidebar-close" type="button" title="Ocultar panel (Esc)">✕</button>
         </div>
       </div>
 
-      <div class="right-sidebar-body terminal-body">
-        <div class="terminal-quick-chips">
-          <button type="button" class="term-chip" data-cmd="ollama ps">ollama ps</button>
-          <button type="button" class="term-chip" data-cmd="nvidia-smi">nvidia-smi</button>
-          <button type="button" class="term-chip" data-cmd="git status">git status</button>
-          <button type="button" class="term-chip" data-cmd="ls -la">ls -la</button>
-          <button type="button" class="term-chip" data-cmd="df -h">df -h</button>
-          <button type="button" class="term-chip" data-cmd="free -h">free -h</button>
-        </div>
+      <!-- Pestaña 1: Visor de Archivos estilo Antigravity -->
+      <div id="sp-pane-files" class="superpanel-pane active" role="tabpanel">
+        <div id="sp-file-tabs" class="sp-file-tabs" hidden></div>
 
-        <div id="terminal-screen" class="terminal-screen">
-          <div class="terminal-welcome">
-            <span class="term-welcome-title">MyKOS Linux Terminal</span><br>
-            Consola interactiva conectada a <code>/bin/bash</code>.<br>
-            Usa los accesos directos o escribe comandos abajo.
+        <form id="sp-open-form" class="sp-open-form">
+          <input id="sp-open-input" class="sp-open-input" type="text" autocomplete="off" spellcheck="false" placeholder="Abrir ruta (ej: README.md, gateway/app/media.py)..." />
+          <button class="sp-open-btn" type="submit" title="Abrir archivo">Abrir</button>
+        </form>
+
+        <div id="sp-file-toolbar" class="sp-file-toolbar" hidden>
+          <div class="sp-file-meta">
+            <span id="sp-file-path" class="sp-file-path" title=""></span>
+            <span id="sp-file-stats" class="sp-file-stats"></span>
+          </div>
+          <div class="sp-file-actions">
+            <button id="sp-btn-raw" class="sp-action-btn" type="button" title="Alternar Vista Renderizada / Código Raw" hidden>Raw</button>
+            <button id="sp-btn-copy-path" class="sp-action-btn" type="button" title="Copiar ruta absoluta">Ruta</button>
+            <button id="sp-btn-copy-content" class="sp-action-btn" type="button" title="Copiar contenido">Copiar</button>
+            <button id="sp-btn-download" class="sp-action-btn" type="button" title="Descargar archivo">⬇</button>
+            <button id="sp-btn-reload" class="sp-action-btn" type="button" title="Recargar desde disco">↻</button>
           </div>
         </div>
 
-        <form id="terminal-form" class="terminal-form">
+        <div id="sp-file-viewer" class="sp-file-viewer">
+          <div class="sp-empty-state">
+            <div class="sp-empty-icon">📄</div>
+            <strong>Visor de archivos y artefactos</strong>
+            <p>Pincha en cualquier archivo mencionado en el chat (<code>.md</code>, código, <code>.csv</code>, imágenes o audio) o escribe una ruta arriba para abrirlo aquí sin salir de la conversación.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pestaña 2: Terminal Bash PTY real (xterm.js + pty.openpty) -->
+      <div id="sp-pane-terminal" class="right-sidebar-body terminal-body superpanel-pane" role="tabpanel" aria-labelledby="sp-tab-terminal" hidden>
+        <div id="pty-xterm-host" class="pty-xterm-host" aria-label="Terminal Linux interactiva"></div>
+
+        <!-- Elementos legacy ocultos para compatibilidad -->
+        <div id="terminal-screen" class="terminal-screen" hidden></div>
+        <form id="terminal-form" class="terminal-form" hidden>
           <span id="terminal-cwd-badge" class="terminal-cwd-badge">~ $</span>
-          <input id="terminal-input" class="terminal-input" type="text" autocomplete="off" spellcheck="false" placeholder="Comando Bash (ej: pwd, ls, htop)..." />
-          <button id="terminal-submit-btn" class="terminal-submit-btn" type="submit" title="Ejecutar (Enter)">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="22" y1="2" x2="11" y2="13"></line>
-              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-            </svg>
-          </button>
+          <input id="terminal-input" class="terminal-input" type="text" autocomplete="off" spellcheck="false" />
+          <button id="terminal-submit-btn" class="terminal-submit-btn" type="submit"></button>
         </form>
+      </div>
+
+      <!-- Pestaña 3: Navegador real Chromium (CDP interactivo, sin bloqueos de iframe) -->
+      <div id="sp-pane-browser" class="superpanel-pane sp-browser-pane" role="tabpanel" aria-labelledby="sp-tab-browser" hidden>
+        <form id="sp-browser-form" class="sp-browser-bar">
+          <button id="sp-browser-back" class="sp-action-btn" type="button" title="Atrás">←</button>
+          <button id="sp-browser-reload" class="sp-action-btn" type="button" title="Recargar página">↻</button>
+          <input id="sp-browser-url" class="sp-open-input" type="text" autocomplete="off" spellcheck="false" placeholder="Escribe cualquier URL (google.com, github.com, localhost:3000)..." />
+          <button class="sp-open-btn" type="submit" title="Ir">Ir</button>
+          <button id="sp-browser-external" class="sp-action-btn" type="button" title="Abrir en pestaña externa">↗</button>
+        </form>
+        <div id="sp-browser-stage" class="sp-browser-stage">
+          <div id="sp-browser-empty" class="sp-empty-state">
+            <div class="sp-empty-icon">🌐</div>
+            <strong>Navegador Chromium en vivo</strong>
+            <p>Escribe cualquier URL arriba (Google, GitHub, NFL, apps locales…). Funciona sobre Chromium real: haz clic, scroll y escribe directamente sobre la página.</p>
+          </div>
+          <img id="sp-browser-img" class="sp-browser-img" alt="Vista del navegador" tabindex="0" draggable="false" hidden />
+          <div id="sp-browser-busy" class="sp-browser-busy" hidden>Cargando…</div>
+        </div>
       </div>
     </aside>
   </div>
   <script src="/static/call-visual.js?v=20260927-1"></script>
   <script src="/static/call-transcript.js?v=20260927-1"></script>
   <script src="/static/muse-avatar.js?v=20261220-1"></script>
-  <script src="/static/app.js?v=20261220-muse-igorito-2"></script>
+  <script src="/static/xterm.min.js"></script>
+  <script src="/static/xterm-addon-fit.min.js"></script>
+  <script src="/static/app.js?v=20261220-superpanel-cdp"></script>
 </body>
 </html>
 

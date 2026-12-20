@@ -57,6 +57,14 @@ export const ROUTE_TABLE = [
   { method: "GET", pattern: "/api/library/list", domain: "library", action: "list", risk: "read", owner: "gateway" },
   { method: "GET", pattern: "/api/library/search", domain: "library", action: "search", risk: "read", owner: "gateway" },
   { method: "GET", pattern: "/api/library/preview", domain: "library", action: "preview", risk: "read", owner: "gateway" },
+  { method: "GET", pattern: "/api/file-preview", domain: "library", action: "file_preview", risk: "read", owner: "gateway" },
+  { method: "POST", pattern: "/api/pty/start", domain: "system", action: "pty_start", risk: "sensitive", owner: "gateway" },
+  { method: "GET", pattern: "/api/pty/stream", domain: "system", action: "pty_stream", risk: "read", owner: "gateway" },
+  { method: "POST", pattern: "/api/pty/input", domain: "system", action: "pty_input", risk: "sensitive", owner: "gateway" },
+  { method: "POST", pattern: "/api/pty/resize", domain: "system", action: "pty_resize", risk: "write", owner: "gateway" },
+  { method: "POST", pattern: "/api/pty/restart", domain: "system", action: "pty_restart", risk: "sensitive", owner: "gateway" },
+  { method: "POST", pattern: "/api/pty/stop", domain: "system", action: "pty_stop", risk: "sensitive", owner: "gateway" },
+  { method: "POST", pattern: "/api/browser-panel/action", domain: "browser", action: "panel_action", risk: "write", owner: "gateway" },
 
   // Cortex (grafo de conocimiento y notas Markdown)
   { method: "GET", pattern: "/api/cortex/graph", domain: "cortex", action: "graph", risk: "read", owner: "gateway" },

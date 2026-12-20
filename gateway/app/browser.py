@@ -303,7 +303,22 @@ class _BrowserController:
             shutil.which("chromium-browser") or "",
             shutil.which("brave-browser") or "",
             shutil.which("microsoft-edge") or "",
+            shutil.which("msedge") or "",
+            shutil.which("chrome") or "",
         ]
+        if os.name == "nt":
+            pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+            pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+            local_app = os.environ.get("LOCALAPPDATA", "")
+            candidates.extend([
+                os.path.join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"),
+                os.path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
+                os.path.join(pf, "Google", "Chrome", "Application", "chrome.exe"),
+                os.path.join(pf86, "Google", "Chrome", "Application", "chrome.exe"),
+                os.path.join(local_app, "Google", "Chrome", "Application", "chrome.exe") if local_app else "",
+                os.path.join(pf, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+                os.path.join(local_app, "BraveSoftware", "Brave-Browser", "Application", "brave.exe") if local_app else "",
+            ])
         for candidate in candidates:
             if candidate and Path(candidate).is_file():
                 return candidate
@@ -514,6 +529,180 @@ class _BrowserController:
                 self.close()
                 raise
 
+    def _panel_meta(self, ws: _WebSocket) -> tuple[str, str]:
+        try:
+            res = ws.call(
+                "Runtime.evaluate",
+                {"expression": "JSON.stringify({url: location.href, title: document.title || ''})", "returnByValue": True},
+            )
+            inner = res.get("result") if isinstance(res, dict) else None
+            raw = (inner.get("value") if isinstance(inner, dict) else None) or "{}"
+            parsed = json.loads(raw)
+            return str(parsed.get("url") or self.target_url), str(parsed.get("title") or "")
+        except Exception:
+            return self.target_url, ""
+
+    def _panel_capture_unlocked(self, ws: _WebSocket, width: int = 1024, height: int = 768, quality: int = 72) -> dict[str, Any]:
+        w = max(360, min(1600, int(width or 1024)))
+        h = max(320, min(1200, int(height or 768)))
+        if getattr(self, "_panel_size", None) != (w, h):
+            try:
+                ws.call("Emulation.setDeviceMetricsOverride", {
+                    "width": w,
+                    "height": h,
+                    "deviceScaleFactor": 1,
+                    "mobile": False,
+                })
+                self._panel_size = (w, h)
+            except Exception:
+                pass
+        shot = ws.call("Page.captureScreenshot", {"format": "jpeg", "quality": quality})
+        img_b64 = str((shot.get("data") if isinstance(shot, dict) else "") or "")
+        url, title = self._panel_meta(ws)
+        self.target_url = url
+        return {
+            "ok": True,
+            "url": url,
+            "title": title,
+            "width": w,
+            "height": h,
+            "image_b64": img_b64,
+        }
+
+    def panel_open(self, url: str, width: int = 1024, height: int = 768) -> dict[str, Any]:
+        clean = str(url or "").strip()
+        if not clean:
+            raise BrowserError("Indica una URL.")
+        parsed = urlparse(clean)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise BrowserError("La URL debe empezar por http:// o https://.")
+        with self.lock:
+            self._ensure()
+            if self.ws is None:
+                ws = self._page_socket()
+                self.ws = ws
+                ws.call("Page.enable")
+                ws.call("Runtime.enable")
+            ws = self.ws
+            self._panel_size = None
+            w = max(360, min(1600, int(width or 1024)))
+            h = max(320, min(1200, int(height or 768)))
+            try:
+                ws.call("Emulation.setDeviceMetricsOverride", {
+                    "width": w, "height": h, "deviceScaleFactor": 1, "mobile": False,
+                })
+                self._panel_size = (w, h)
+            except Exception:
+                pass
+            ws.call("Page.navigate", {"url": clean})
+            deadline = time.monotonic() + 8.0
+            while time.monotonic() < deadline:
+                try:
+                    st = ws.call("Runtime.evaluate", {"expression": "document.readyState", "returnByValue": True})
+                    inner = st.get("result") if isinstance(st, dict) else None
+                    val = inner.get("value") if isinstance(inner, dict) else None
+                    if val in {"interactive", "complete"}:
+                        time.sleep(0.35)
+                        break
+                except Exception:
+                    break
+                time.sleep(0.2)
+            return self._panel_capture_unlocked(ws, w, h)
+
+    def panel_frame(self, width: int = 1024, height: int = 768) -> dict[str, Any]:
+        with self.lock:
+            if self.ws is None:
+                raise BrowserError("No hay ninguna página abierta.")
+            return self._panel_capture_unlocked(self.ws, width, height)
+
+    def panel_click(self, x: float, y: float, width: int = 1024, height: int = 768) -> dict[str, Any]:
+        with self.lock:
+            if self.ws is None:
+                raise BrowserError("No hay ninguna página abierta.")
+            ws = self.ws
+            px, py = float(x), float(y)
+            ws.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": px, "y": py})
+            ws.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": px, "y": py, "button": "left", "clickCount": 1})
+            ws.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": px, "y": py, "button": "left", "clickCount": 1})
+            time.sleep(0.28)
+            return self._panel_capture_unlocked(ws, width, height)
+
+    def panel_scroll(self, x: float, y: float, delta_y: float, width: int = 1024, height: int = 768) -> dict[str, Any]:
+        with self.lock:
+            if self.ws is None:
+                raise BrowserError("No hay ninguna página abierta.")
+            ws = self.ws
+            ws.call("Input.dispatchMouseEvent", {
+                "type": "mouseWheel",
+                "x": float(x),
+                "y": float(y),
+                "deltaX": 0,
+                "deltaY": float(delta_y),
+            })
+            time.sleep(0.14)
+            return self._panel_capture_unlocked(ws, width, height)
+
+    def panel_type(self, text: str, width: int = 1024, height: int = 768) -> dict[str, Any]:
+        with self.lock:
+            if self.ws is None:
+                raise BrowserError("No hay ninguna página abierta.")
+            ws = self.ws
+            if text:
+                ws.call("Input.insertText", {"text": str(text)})
+            time.sleep(0.12)
+            return self._panel_capture_unlocked(ws, width, height)
+
+    def panel_key(self, key: str, width: int = 1024, height: int = 768) -> dict[str, Any]:
+        _KEY_MAP = {
+            "Enter": ("Enter", "Enter", 13, "\r"),
+            "Backspace": ("Backspace", "Backspace", 8, ""),
+            "Tab": ("Tab", "Tab", 9, ""),
+            "Escape": ("Escape", "Escape", 27, ""),
+            "ArrowDown": ("ArrowDown", "ArrowDown", 40, ""),
+            "ArrowUp": ("ArrowUp", "ArrowUp", 38, ""),
+            "ArrowLeft": ("ArrowLeft", "ArrowLeft", 37, ""),
+            "ArrowRight": ("ArrowRight", "ArrowRight", 39, ""),
+            "PageDown": ("PageDown", "PageDown", 34, ""),
+            "PageUp": ("PageUp", "PageUp", 33, ""),
+        }
+        with self.lock:
+            if self.ws is None:
+                raise BrowserError("No hay ninguna página abierta.")
+            ws = self.ws
+            k, code, vk, txt = _KEY_MAP.get(str(key), (str(key), str(key), 0, ""))
+            params = {"type": "rawKeyDown", "key": k, "code": code}
+            if vk:
+                params["windowsVirtualKeyCode"] = vk
+                params["nativeVirtualKeyCode"] = vk
+            if txt:
+                params["text"] = txt
+            ws.call("Input.dispatchKeyEvent", params)
+            ws.call("Input.dispatchKeyEvent", {**params, "type": "keyUp"})
+            time.sleep(0.25)
+            return self._panel_capture_unlocked(ws, width, height)
+
+    def panel_back(self, width: int = 1024, height: int = 768) -> dict[str, Any]:
+        with self.lock:
+            if self.ws is None:
+                raise BrowserError("No hay ninguna página abierta.")
+            ws = self.ws
+            hist = ws.call("Page.getNavigationHistory") or {}
+            idx = int(hist.get("currentIndex") or 0)
+            entries = hist.get("entries") or []
+            if idx > 0 and idx - 1 < len(entries):
+                ws.call("Page.navigateToHistoryEntry", {"entryId": entries[idx - 1]["id"]})
+                time.sleep(0.45)
+            return self._panel_capture_unlocked(ws, width, height)
+
+    def panel_reload(self, width: int = 1024, height: int = 768) -> dict[str, Any]:
+        with self.lock:
+            if self.ws is None:
+                raise BrowserError("No hay ninguna página abierta.")
+            ws = self.ws
+            ws.call("Page.reload")
+            time.sleep(0.55)
+            return self._panel_capture_unlocked(ws, width, height)
+
     def close(self) -> None:
         if self.ws is not None:
             self.ws.close()
@@ -582,3 +771,38 @@ def browser_snapshot(arguments: dict[str, Any]) -> dict[str, Any]:
 def browser_close() -> dict[str, Any]:
     _CONTROLLER.close()
     return {"ok": True, "action": "browser_close", "closed": True}
+
+
+_PANEL_BROWSER = _BrowserController()
+
+
+def panel_browser_action(payload: dict[str, Any]) -> dict[str, Any]:
+    op = str(payload.get("op") or "").strip().lower()
+    w = int(payload.get("width") or 1024)
+    h = int(payload.get("height") or 768)
+    if op == "open":
+        return _PANEL_BROWSER.panel_open(str(payload.get("url") or ""), w, h)
+    if op == "frame":
+        return _PANEL_BROWSER.panel_frame(w, h)
+    if op == "click":
+        return _PANEL_BROWSER.panel_click(float(payload.get("x") or 0), float(payload.get("y") or 0), w, h)
+    if op == "scroll":
+        return _PANEL_BROWSER.panel_scroll(
+            float(payload.get("x") or w / 2),
+            float(payload.get("y") or h / 2),
+            float(payload.get("delta_y") or 0),
+            w,
+            h,
+        )
+    if op == "type":
+        return _PANEL_BROWSER.panel_type(str(payload.get("text") or ""), w, h)
+    if op == "key":
+        return _PANEL_BROWSER.panel_key(str(payload.get("key") or ""), w, h)
+    if op == "back":
+        return _PANEL_BROWSER.panel_back(w, h)
+    if op == "reload":
+        return _PANEL_BROWSER.panel_reload(w, h)
+    if op == "close":
+        _PANEL_BROWSER.close()
+        return {"ok": True, "closed": True}
+    raise BrowserError("Acción de navegador no reconocida.")

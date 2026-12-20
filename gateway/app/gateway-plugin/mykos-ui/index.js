@@ -3234,6 +3234,89 @@ export default {
           recordApiResult(200, { owner: "mykos-gateway" });
           return true;
         }
+        if (req.method === "GET" && apiPath === "/api/file-preview") {
+          const filePath = apiUrl.searchParams.get("path") || "";
+          const result = await jsonRequest(
+            `${backend.config.url}/mykos-control/file-preview`,
+            { path: filePath },
+            20_000,
+            { "X-MyKOS-Control-Token": cfg.control.token },
+          );
+          if (result.status >= 400 || !isObject(result.body)) {
+            const status = result.status >= 400 ? result.status : 503;
+            sendJson(res, status, { ok: false, error: String(result.body?.error || "No se pudo abrir la vista previa del archivo.") });
+            recordApiResult(status, { owner: "mykos-gateway" });
+            return true;
+          }
+          sendJson(res, 200, result.body);
+          recordApiResult(200, { owner: "mykos-gateway" });
+          return true;
+        }
+        if (req.method === "GET" && apiPath === "/api/pty/stream") {
+          const upstreamUrl = new URL(`${backend.config.url}/mykos-control/pty/stream`);
+          const upstreamReq = http.request(
+            {
+              hostname: upstreamUrl.hostname,
+              port: upstreamUrl.port || 80,
+              path: upstreamUrl.pathname + upstreamUrl.search,
+              method: "GET",
+              headers: { "X-MyKOS-Control-Token": cfg.control.token, Accept: "text/event-stream" },
+            },
+            (upstreamRes) => {
+              res.writeHead(upstreamRes.statusCode || 200, {
+                "Content-Type": "text/event-stream; charset=utf-8",
+                "Cache-Control": "no-cache, no-transform",
+                Connection: "keep-alive",
+                "X-Accel-Buffering": "no",
+              });
+              if (typeof res.flushHeaders === "function") res.flushHeaders();
+              upstreamRes.on("data", (chunk) => {
+                if (!res.destroyed) res.write(chunk);
+              });
+              upstreamRes.on("end", () => { if (!res.destroyed) res.end(); });
+              upstreamRes.on("error", () => { if (!res.destroyed) res.end(); });
+            },
+          );
+          upstreamReq.on("error", () => {
+            if (!res.headersSent) sendJson(res, 503, { ok: false, error: "PTY no disponible." });
+            else if (!res.destroyed) res.end();
+          });
+          req.on("close", () => { try { upstreamReq.destroy(); } catch {} });
+          upstreamReq.end();
+          recordApiResult(200, { owner: "mykos-gateway" });
+          return true;
+        }
+        if (req.method === "POST" && ["/api/pty/start", "/api/pty/input", "/api/pty/resize", "/api/pty/restart", "/api/pty/stop"].includes(apiPath)) {
+          const op = apiPath.slice("/api/pty/".length);
+          const raw = await readBody(req, 64 * 1024);
+          let payload = {};
+          try { payload = raw.length ? JSON.parse(raw.toString("utf8")) : {}; } catch { payload = {}; }
+          const result = await jsonRequest(
+            `${backend.config.url}/mykos-control/pty/${op}`,
+            payload,
+            15_000,
+            { "X-MyKOS-Control-Token": cfg.control.token },
+          );
+          const status = result.status >= 400 ? result.status : 200;
+          sendJson(res, status, isObject(result.body) ? result.body : { ok: false, error: "Error PTY." });
+          recordApiResult(status, { owner: "mykos-gateway" });
+          return true;
+        }
+        if (req.method === "POST" && apiPath === "/api/browser-panel/action") {
+          const raw = await readBody(req, 64 * 1024);
+          let payload = {};
+          try { payload = raw.length ? JSON.parse(raw.toString("utf8")) : {}; } catch { payload = {}; }
+          const result = await jsonRequest(
+            `${backend.config.url}/mykos-control/browser-panel/action`,
+            payload,
+            25_000,
+            { "X-MyKOS-Control-Token": cfg.control.token },
+          );
+          const status = result.status >= 400 ? result.status : 200;
+          sendJson(res, status, isObject(result.body) ? result.body : { ok: false, error: "Error en el navegador del panel." });
+          recordApiResult(status, { owner: "mykos-gateway" });
+          return true;
+        }
         if (req.method === "GET" && apiPath === "/api/cortex/graph") {
           const boolParam = (name, fallback) => {
             const raw = apiUrl.searchParams.get(name);
