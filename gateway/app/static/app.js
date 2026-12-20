@@ -5099,6 +5099,25 @@ async function sendMessage(event) {
     await openHelpPanel();
     return;
   }
+  // Si hay una llamada local activa y no hay adjuntos, enrutamos el texto escrito por el mismo
+  // turno de voz para compartir 100 % el historial, responder por voz (Igor) y animar a Igorito.
+  if (state.localVoiceCall && !state.realtimeVoiceActive && !state.geminiLiveActive && !state.attachments.length && state.localVoiceCallId) {
+    elements.input.value = "";
+    const sentAt = new Date().toISOString();
+    addBubble("user", message, false, [], sentAt);
+    callTranscriptLine("user", message);
+    setVoiceButton("thinking", "MyKOS está pensando la respuesta…");
+    try {
+      await sendLocalVoiceMessage(message);
+    } catch (error) {
+      if (error?.name !== "AbortError") {
+        addBubble("assistant", error?.message || "Error al responder en llamada.", true);
+      }
+    } finally {
+      elements.input.focus();
+    }
+    return;
+  }
   state.busy = true;
   elements.send.disabled = true;
   const activityId = beginActivity();
@@ -5365,25 +5384,76 @@ async function saveRealtimeTranscript(role, text, entryId) {
   try {
     await api("/api/calls/" + encodeURIComponent(callId) + "/transcript", { method: "POST", body: JSON.stringify({ role, text: clean, entryId: id }) });
     await loadConversations();
-    await loadConversation();
+    if (!state.realtimeVoiceActive && !state.geminiLiveActive) {
+      await loadConversation();
+    }
   } catch { /* la llamada sigue viva aunque falle la persistencia; el Gateway lo audita */ }
 }
 
-// Solo pinta la transcripción en pantalla; la persistencia en la conversación sigue
-// pasando por las delegaciones (/api/calls/{id}/turn), así que no se guarda nada aquí.
+// Burbujas en vivo dentro de #messages para llamadas en la nube (OpenAI Realtime y Gemini Live)
+// para que la transcripción aparezca al instante sin tener que refrescar con F5.
+const _cloudLiveBubbles = { user: null, assistant: null };
+const _cloudLiveTexts = { user: "", assistant: "" };
+
+function _resetCloudLiveBubbles() {
+  _cloudLiveBubbles.user = null;
+  _cloudLiveBubbles.assistant = null;
+  _cloudLiveTexts.user = "";
+  _cloudLiveTexts.assistant = "";
+}
+
+function _upsertCloudChatBubble(role, text, { delta = false, done = false } = {}) {
+  const r = role === "user" ? "user" : "assistant";
+  const chunk = String(text || "");
+  if (!chunk && !done) return;
+  if (delta) {
+    _cloudLiveTexts[r] = (_cloudLiveTexts[r] || "") + chunk;
+  } else if (chunk) {
+    _cloudLiveTexts[r] = chunk;
+  }
+  const full = _cloudLiveTexts[r].trim();
+  if (!full) {
+    if (done) { _cloudLiveBubbles[r] = null; _cloudLiveTexts[r] = ""; }
+    return;
+  }
+  if (!_cloudLiveBubbles[r] || !_cloudLiveBubbles[r].isConnected) {
+    _cloudLiveBubbles[r] = addBubble(
+      r,
+      full,
+      false,
+      [],
+      new Date().toISOString(),
+      "",
+      r === "assistant" ? (elements.model?.value || "") : "",
+    );
+  } else {
+    const textEl = _cloudLiveBubbles[r].querySelector(".message-text");
+    if (textEl) {
+      if (done && r === "assistant") renderChatMessageMarkdown(textEl, full);
+      else textEl.textContent = full;
+      elements.messages.scrollTop = elements.messages.scrollHeight;
+    }
+  }
+  if (done) {
+    _cloudLiveBubbles[r] = null;
+    _cloudLiveTexts[r] = "";
+  }
+}
+
 const REALTIME_TRANSCRIPT_EVENTS = Object.freeze({
   "session.input_transcript.delta": ["user", "delta"],
   "session.output_transcript.delta": ["assistant", "delta"],
   "response.output_audio_transcript.delta": ["assistant", "delta"],
   "response.audio_transcript.delta": ["assistant", "delta"],
-  "conversation.item.input_audio_transcription.completed": ["user", "line"],
+  "response.output_audio_transcript.done": ["assistant", "done"],
+  "response.audio_transcript.done": ["assistant", "done"],
+  "conversation.item.input_audio_transcription.completed": ["user", "done"],
 });
 const QUIET_REALTIME_EVENTS = new Set(["session.started", "session.closed", "session.updated", "session.usage.updated", "error", "info", "session.delegation.created", "delegation.created"]);
 
 function handleRealtimeTranscriptEvent(type, event) {
   const spec = REALTIME_TRANSCRIPT_EVENTS[type];
   if (!spec) {
-    // Diagnóstico sin contenido: primera aparición de cada tipo de evento no reconocido.
     if (type && !QUIET_REALTIME_EVENTS.has(type) && !state.callEventTypes.has(type)) {
       state.callEventTypes.add(type);
       console.info("[MyKOS Realtime] evento sin tratar", { type, keys: Object.keys(event || {}) });
@@ -5392,9 +5462,18 @@ function handleRealtimeTranscriptEvent(type, event) {
   }
   const raw = event?.delta ?? event?.text ?? event?.transcript ?? "";
   const text = typeof raw === "string" ? raw : "";
-  if (!text) return;
-  if (spec[1] === "delta") state.callTranscript?.appendDelta(spec[0], text);
-  else callTranscriptLine(spec[0], text);
+  if (spec[1] === "delta") {
+    if (!text) return;
+    state.callTranscript?.appendDelta(spec[0], text);
+    _upsertCloudChatBubble(spec[0], text, { delta: true });
+  } else {
+    const finalText = text.trim() || _cloudLiveTexts[spec[0]].trim();
+    if (!finalText) return;
+    callTranscriptLine(spec[0], finalText);
+    _upsertCloudChatBubble(spec[0], finalText, { done: true });
+    const entryId = String(event?.item_id || event?.response_id || `${spec[0]}_${Date.now()}`);
+    void saveRealtimeTranscript(spec[0], finalText, entryId);
+  }
 }
 
 function handleRealtimeEvent(event) {
@@ -5772,21 +5851,38 @@ async function handleGeminiLiveMessage(message) {
     if (part?.inlineData?.data) playGeminiLivePcm(part.inlineData.data);
   }
   const input = server?.inputTranscription;
-  if (input?.finished && String(input.text || "").trim()) {
-    const text = String(input.text).trim();
-    callTranscriptLine("user", text);
-    void saveRealtimeTranscript("user", text, geminiTranscriptId("user"));
+  if (input && typeof input.text === "string" && input.text) {
+    _upsertCloudChatBubble("user", input.text, { delta: !input.finished, done: Boolean(input.finished) });
+    if (input.finished && input.text.trim()) {
+      const text = input.text.trim();
+      callTranscriptLine("user", text);
+      void saveRealtimeTranscript("user", text, geminiTranscriptId("user"));
+    }
   }
   const output = server?.outputTranscription;
-  if (output?.finished && String(output.text || "").trim()) {
-    const text = String(output.text).trim();
-    callTranscriptLine("assistant", text);
-    void saveRealtimeTranscript("assistant", text, geminiTranscriptId("assistant"));
+  if (output && typeof output.text === "string" && output.text) {
+    _upsertCloudChatBubble("assistant", output.text, { delta: !output.finished, done: Boolean(output.finished) });
+    if (output.finished && output.text.trim()) {
+      const text = output.text.trim();
+      callTranscriptLine("assistant", text);
+      void saveRealtimeTranscript("assistant", text, geminiTranscriptId("assistant"));
+    }
   }
   if (server?.interrupted) {
     stopGeminiLivePlayback();
+    _resetCloudLiveBubbles();
     if (state.geminiLiveActive) setVoiceButton("listening", "Te escucho.");
   } else if (server?.turnComplete && state.geminiLiveActive) {
+    if (_cloudLiveTexts.user.trim()) {
+      const u = _cloudLiveTexts.user.trim();
+      _upsertCloudChatBubble("user", u, { done: true });
+      void saveRealtimeTranscript("user", u, geminiTranscriptId("user"));
+    }
+    if (_cloudLiveTexts.assistant.trim()) {
+      const a = _cloudLiveTexts.assistant.trim();
+      _upsertCloudChatBubble("assistant", a, { done: true });
+      void saveRealtimeTranscript("assistant", a, geminiTranscriptId("assistant"));
+    }
     setVoiceButton("listening", "Micrófono abierto. Habla cuando quieras.");
   }
 }
@@ -6621,6 +6717,7 @@ async function sendLocalVoiceMessage(message, signal) {
       {
         turnId,
         transcript: message,
+        model: selectedModel(),
         stream: true,
         permission_mode: document.getElementById("permission-mode-select")?.value || "supervisado",
       },
@@ -6639,7 +6736,7 @@ async function sendLocalVoiceMessage(message, signal) {
       }
     }
     if (data.pending_action) await loadApprovals();
-    await loadConversations(); await loadApprovals();
+    await loadConversations(); await loadApprovals(); await loadContextMeter();
     if (streamedPhrases > 0) {
       // Esperar a que terminen de reproducirse las frases en cola
       await playChain;

@@ -262,6 +262,9 @@ export class VoiceCallEngine {
     call.controller = controller;
     call.processing = true;
     call.turns ??= new Map();
+    if (typeof input.model === "string" && input.model.trim()) {
+      call.model = input.model.trim();
+    }
     try {
       await this.start(call.callId);
       let transcript = typeof input.transcript === "string" ? input.transcript.trim() : "";
