@@ -1,11 +1,11 @@
 ; ==============================================================================
 ; Script de Inno Setup 6 para MyKOS Ecosystem (Instalador Oficial de Windows)
-; Genera: dist\MyKOS-Setup-2.8.0.exe (Instalador para usuario, sin requerir admin)
+; Genera: dist\MyKOS-Setup-3.0.0.exe (Instalador para usuario, sin requerir admin)
 ; ==============================================================================
 
 #define MyAppName "MyKOS"
 #define MyAppFullName "MyKOS Ecosystem"
-#define MyAppVersion "2.8.0"
+#define MyAppVersion "3.0.0"
 #define MyAppPublisher "Ruben (eskib0)"
 #define MyAppURL "https://github.com/eskib0/MyKOS"
 #define MyAppExeName "MyKOS.vbs"

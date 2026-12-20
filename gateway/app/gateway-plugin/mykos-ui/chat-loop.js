@@ -470,10 +470,13 @@ export function ollamaPayload(model, messages, generation, toolSchemas, options)
 }
 
 async function callModel(deps, ctx, messages, options) {
+  if (ctx.signal?.aborted) {
+    throw Object.assign(new Error("Generación detenida por el usuario."), { name: "AbortError" });
+  }
   const started = Date.now();
   if (ctx.useStrata) {
     const cleanModel = ctx.model.startsWith("strata/") ? ctx.model.slice(7) : ctx.model;
-    const result = await deps.model.request("strata", strataPayload(cleanModel, messages, ctx.conversationId, ctx.generation, ctx.toolSchemas));
+    const result = await deps.model.request("strata", strataPayload(cleanModel, messages, ctx.conversationId, ctx.generation, ctx.toolSchemas), ctx.signal);
     const durationMs = Date.now() - started;
     const choice = isObject(result?.choices?.[0]) ? result.choices[0] : {};
     let msg = isObject(choice.message) ? { ...choice.message } : {};
@@ -491,7 +494,7 @@ async function callModel(deps, ctx, messages, options) {
     const cleanModel = ctx.model.startsWith("llama_cpp/")
       ? ctx.model.slice("llama_cpp/".length)
       : (ctx.model.startsWith("llamacpp/") ? ctx.model.slice("llamacpp/".length) : ctx.model);
-    const result = await deps.model.request("llama_cpp", llamaPayload(messages, ctx.conversationId, ctx.generation, ctx.toolSchemas, cleanModel));
+    const result = await deps.model.request("llama_cpp", llamaPayload(messages, ctx.conversationId, ctx.generation, ctx.toolSchemas, cleanModel), ctx.signal);
     const durationMs = Date.now() - started;
     const choice = isObject(result?.choices?.[0]) ? result.choices[0] : {};
     let msg = isObject(choice.message) ? { ...choice.message } : {};
@@ -507,7 +510,7 @@ async function callModel(deps, ctx, messages, options) {
       durationMs,
     };
   }
-  const result = await deps.model.request("ollama", ollamaPayload(ctx.model, messages, ctx.generation, ctx.toolSchemas, options));
+  const result = await deps.model.request("ollama", ollamaPayload(ctx.model, messages, ctx.generation, ctx.toolSchemas, options), ctx.signal);
   const durationMs = Date.now() - started;
   return {
     result,
@@ -844,6 +847,7 @@ export async function runChatLoop(input, deps) {
     activityId: text(input.activity_id).trim(),
     generation,
     toolSchemas,
+    signal: input.signal || null,
   };
   // Modo de permisos elegido en la interfaz (desplegable, antes "Auto-Aprobar"): "solo_lectura" bloquea toda
   // acción sensible sin preguntar; "supervisado" (por defecto) pide aprobación cada vez; "acceso_total" concede
@@ -904,6 +908,9 @@ export async function runChatLoop(input, deps) {
   }
 
   for (let toolRound = 0; toolRound <= MAX_TOOL_ROUNDS; toolRound += 1) {
+    if (ctx.signal?.aborted) {
+      throw Object.assign(new Error("Generación detenida por el usuario."), { name: "AbortError" });
+    }
     await setActivity(deps, ctx.activityId, {
       status: "working",
       phase: "model",

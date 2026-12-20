@@ -26,10 +26,10 @@ MyKOS/
 │   │   ├── phonon_worker.py  # Motor TTS Phonon-40M-ES en CPU (0 MB VRAM, voz barítono Igor por defecto)
 │   │   ├── pty_terminal.py   # Terminal PTY real multiplataforma (Linux /bin/bash + Windows PowerShell) vía SSE
 │   │   ├── browser.py        # Navegador CDP aislado para herramientas y Super Panel interactivo con escudo anti-SSRF
-│   │   ├── swarm_engine.py   # Motor nativo MyKOS Swarm: enjambre multi-agente híbrido nube + GPU local (v2.8.0)
+│   │   ├── swarm_engine.py   # Motor nativo MyKOS Swarm: enjambre multi-agente híbrido nube + GPU local (v3.0.0)
 │   │   ├── swarm_cli.py      # Subcomandos CLI de Swarm (status, board, add, post, kill, reset)
-│   │   ├── cortex.py         # Motor MyKOS Cortex: grafo de conocimiento y bóveda Markdown soberana (v2.8.0)
-│   │   ├── core/             # Paquete modular de servicios del servidor backend (v2.8.0)
+│   │   ├── cortex.py         # Motor MyKOS Cortex: grafo de conocimiento y bóveda Markdown soberana (v3.0.0)
+│   │   ├── core/             # Paquete modular de servicios del servidor backend (v3.0.0)
 │   │   │   ├── activity.py   # Registro efímero de actividad y supervisión de servidores locales
 │   │   │   ├── benchmark.py  # Suite de benchmarks y telemetría de rendimiento
 │   │   │   ├── claude.py     # Integración con Claude CLI y suscripción OAuth
@@ -38,7 +38,7 @@ MyKOS/
 │   │   │   ├── providers.py  # Gestión de catálogos y autenticación dual (OAuth + API Key) de proveedores
 │   │   │   ├── runners.py    # Bucle universal de herramientas y runners de inferencia
 │   │   │   └── uploads.py    # Gestión y purga de archivos temporales multipart
-│   │   ├── tools/            # Paquete modular de herramientas del sistema (v2.8.0 · 13 submódulos)
+│   │   ├── tools/            # Paquete modular de herramientas del sistema (v3.0.0 · 13 submódulos)
 │   │   │   ├── schemas.py    # Esquemas JSON formales de herramientas y lista de sensibles
 │   │   │   ├── swarm_tools.py # Herramientas de chat para orquestar el Swarm (swarm_status, swarm_add_worker, swarm_post, swarm_read_board, swarm_kill)
 │   │   │   ├── cortex_tools.py # Camino único de memoria en Cortex (search_cortex, read_cortex_note, save_cortex_note)
@@ -53,7 +53,7 @@ MyKOS/
 │   │   ├── strata.py         # Conector para el motor local CUDA Strata (Qwen4 35B-A3B / Qwen3.8 125B / Qwen3.6 35B)
 │   │   ├── bedrock.py        # Proveedor Amazon Bedrock (AWS Login renovable + SigV4 + Converse API / API Key)
 │   │   ├── qwen_cli.py       # Conector para Qwen Code CLI / Suscripción Qwen Plus y enrutamiento local
-│   │   ├── static/           # Interfaz web reactiva v2.8.0 (index.html, app.js, styles.css, muse-avatar.js, xterm.js)
+│   │   ├── static/           # Interfaz web reactiva v3.0.0 (index.html, app.js, styles.css, muse-avatar.js, xterm.js)
 │   │   └── gateway-plugin/
 │   │       ├── mykos-ui/     # Núcleo del Gateway (index.js, routes.js, policy.js, chat-loop.js, store.js)
 │   │       ├── store-cli.mjs # Utilidad CLI de verificación, exportación y auditoría del almacén
@@ -76,7 +76,7 @@ MyKOS separa estrictamente **quién decide y guarda los datos** (el **Gateway en
 
 ```mermaid
 flowchart LR
-    Browser["Navegador Web / UI (v2.8.0)\nhttp://127.0.0.1:3210"] <--> Gateway["MyKOS Gateway (Node.js)\n• Tabla de 129 rutas (routes.js)\n• 66 políticas HMAC (policy.js)\n• Bucle de chat local (chat-loop.js)\n• Autoridad de permisos y aprobaciones"]
+    Browser["Navegador Web / UI (v3.0.0)\nhttp://127.0.0.1:3210"] <--> Gateway["MyKOS Gateway (Node.js)\n• Tabla de 129 rutas (routes.js)\n• 66 políticas HMAC (policy.js)\n• Bucle de chat local (chat-loop.js)\n• Autoridad de permisos y aprobaciones"]
     Gateway <--> Store["Almacén ACID (store.js)\n~/.mykos/gateway-state/mykos\n• Revisiones + Copias + Diario SHA-256"]
     Gateway -- "HTTP interno autenticado\n/mykos-control/* + Firma HMAC" --> Worker["Trabajador Python (server.py)\n127.0.0.1:3211 (solo local)"]
     Gateway <--> LocalEngines["Motores Locales GPU/CPU\n• Strata (:18080)\n• llama.cpp CUDA (:9931 · 32K)\n• Ollama (:11434)"]
@@ -97,7 +97,7 @@ flowchart LR
    - **Solo lectura (`solo_lectura`):** Bloquea cualquier herramienta sensible sin preguntar.
    - **Supervisado (`supervisado`, por defecto):** Las herramientas de lectura se ejecutan al instante y las sensibles generan una solicitud de aprobación en la interfaz (con opción a conceder permiso una vez, por sesión o permanente).
    - **Acceso total (`acceso_total`):** Concede y audita automáticamente permisos permanentes para herramientas elegibles; las acciones críticas de un solo uso (`once`) siguen requiriendo confirmación humana.
-6. **Almacén Transaccional (`store.js`) y Actualizador Integrado:** Las conversaciones, configuraciones, permisos, aprobaciones, recordatorios, subagentes, sesiones Swarm y nodos se guardan mediante escrituras atómicas con control de revisión y diario `journal.jsonl` (junto con rotación segura `0600` de 5 generaciones a 5 MB en `control-journal`). La cabecera incluye la píldora de versión **`v2.8.0`** con comprobación automática de nuevos commits/releases en GitHub y actualización en un clic.
+6. **Almacén Transaccional (`store.js`) y Actualizador Integrado:** Las conversaciones, configuraciones, permisos, aprobaciones, recordatorios, subagentes, sesiones Swarm y nodos se guardan mediante escrituras atómicas con control de revisión y diario `journal.jsonl` (junto con rotación segura `0600` de 5 generaciones a 5 MB en `control-journal`). La cabecera incluye la píldora de versión **`v3.0.0`** con comprobación automática de nuevos commits/releases en GitHub y actualización en un clic.
 
 ---
 
@@ -134,7 +134,7 @@ flowchart LR
 | **MyKOS Cortex (Grafo y Memoria)** | **Indexador Markdown + Grafo D3 + Búsqueda Multicapa** | [`cortex.py`](gateway/app/cortex.py), [`cortex_tools.py`](gateway/app/tools/cortex_tools.py) | **Camino único de memoria** sobre tu bóveda Cortex nativa en `~/.mykos/cortex`. Indexa `[[wikilinks]]`, `#etiquetas` y metadatos YAML con auto-sincronización en tiempo real (`mtime`/`size`), grafo visual interactivo y herramientas unificadas (`search_cortex`, `read_cortex_note`, `save_cortex_note`). |
 | **Generación de Imágenes y Vídeo** | **ComfyUI Local (FLUX.1 / Wan 2.1) + Pollinations.ai** | [`media.py`](gateway/app/media.py), [`chat-loop.js`](gateway/app/gateway-plugin/mykos-ui/chat-loop.js) | Comandos directos en chat (`/imagine`, `/imagen`, `/video`) y herramientas `generate_image` / `generate_video` con soporte local FLUX.1/Wan 2.1 vía ComfyUI (si está activo en `:8188`) y fallback automático resiliente a Pollinations.ai, guardando resultados en `static/media` con renderizado Markdown garantizado. |
 | **Transcripción de Voz (STT)** | **OpenAI Whisper** (`large-v3-turbo` con autodetección de caché local) | [`whisper_worker.py`](gateway/app/whisper_worker.py) | Proceso persistente en segundo plano que transcribe el micrófono en local sin enviar audio a servicios externos. |
-| **Síntesis de Voz Principal (TTS CPU · 0 VRAM)** | **Phonon-40M-ES** (voz barítono **`Igor`** por defecto + 24 voces ES) | [`phonon_worker.py`](gateway/app/phonon_worker.py), [`config/tts.json`](gateway/app/config/tts.json) | Motor TTS por defecto en `v2.8.0` (~512 ms en caliente y **0 MB de VRAM**), dejando el 100 % de la GPU libre para el LLM durante llamadas locales. |
+| **Síntesis de Voz Principal (TTS CPU · 0 VRAM)** | **Phonon-40M-ES** (voz barítono **`Igor`** por defecto + 24 voces ES) | [`phonon_worker.py`](gateway/app/phonon_worker.py), [`config/tts.json`](gateway/app/config/tts.json) | Motor TTS por defecto en `v3.0.0` (~512 ms en caliente y **0 MB de VRAM**), dejando el 100 % de la GPU libre para el LLM durante llamadas locales. |
 | **Síntesis de Voz Alternativa (TTS GPU/CPU)** | **Chatterbox Multilingual** / **Kokoro 82M** | [`chatterbox_worker.py`](gateway/app/chatterbox_worker.py), [`kokoro_worker.py`](gateway/app/kokoro_worker.py) | Motores TTS locales opcionales seleccionables vía `MYKOS_TTS_ENGINE` o `config/tts.json`. |
 | **Llamadas en Tiempo Real + Ventana Muse** | **Motor 100 % Local Unificado** / **OpenAI WebRTC Realtime** / **Gemini Live** | [`voice-engine.js`](gateway/app/gateway-plugin/mykos-ui/voice-engine.js), [`muse-avatar.js`](gateway/app/static/muse-avatar.js) | Tarjeta flotante 7:12 estilo Muse con el avatar animado **Igorito** (4 estados + sincronía vocal RMS sin saltos de pose) sobre el chat en vivo. |
 | **Ingeniería Inversa (REA)** | **REA (`rea-agents` MCP · 207 herramientas)** | [`rea.py`](gateway/app/rea.py), [`tools/`](gateway/app/tools/) | Sesión persistente MCP JSON-RPC con las 207 herramientas de **Reverse Engineer Anything** (`rea_status`, `rea_list_tools`, `rea_inspect_binary`, `rea_analyze_javascript`, `rea_call_tool`) para decompilación nativa/gestionada, análisis de ELF/PE/Mach-O/APK/WASM/Firmware y bundles JS/Electron. |
@@ -171,6 +171,10 @@ El botón **`Panel`** de la cabecera despliega a la derecha un espacio de trabaj
      mykos terminal status   # Consulta si la terminal web está habilitada o desconectada
      ```
 3. **`🌐` Navegador Web Interactivo (CDP):** Abre páginas web reales sin sufrir bloqueos `X-Frame-Options` / `CSP` de `<iframe>`, transmitiendo fotogramas interactivos (clic, rueda de ratón, teclado, atrás y recarga) desde tu navegador basado en Chromium instalado en Linux o Windows (auto-detecta **Chromium**, **Google Chrome**, **Microsoft Edge** —incluido de serie en Windows 10/11— y **Brave**), protegido con intercepción activa CDP anti-SSRF frente a accesos a `127.0.0.1:3210/3211` o a tu red local.
+4. **Control Total del Chat en `v3.0.0`:**
+   - **Escala moderna de ventana de contexto (`32K / 64K / 128K / Full Session 256K / Máximo nativo hasta 1M–2M`):** cada modelo respeta automáticamente su tope real (`context_length`) y muestra el uso en formato compacto dentro del medidor superior.
+   - **Parada en seco (`■` / `Esc`):** mientras el modelo genera, el botón de envío cambia al cuadrado rojo de parada y corta al instante la generación tanto en el navegador como en el Gateway (`AbortSignal` hacia `llama.cpp`, `Strata`, `Ollama` y nube).
+   - **Exportación y limpieza masiva de conversaciones (`⬇` / `🗑`):** descarga todas tus conversaciones en un único archivo Markdown ordenado o limpia el historial completo en un clic.
 
 ---
 
@@ -193,7 +197,7 @@ cd ~/MyKOS
 5. *(Opcional)* Con `./install.sh --systemd`, crea y habilita el servicio de usuario `mykos-gateway.service` para que arranque automáticamente con tu sesión.
 
 ### En Windows (Instalador `.exe` o PowerShell):
-Puedes instalar MyKOS con el instalador gráfico **`MyKOS-Setup-2.8.0.exe`** disponible en GitHub Releases (incluye Node.js 20 y Python 3.12 portables sin requerir permisos de administrador), o desde PowerShell clonando el repositorio:
+Puedes instalar MyKOS con el instalador gráfico **`MyKOS-Setup-3.0.0.exe`** disponible en GitHub Releases (incluye Node.js 20 y Python 3.12 portables sin requerir permisos de administrador), o desde PowerShell clonando el repositorio:
 
 ```powershell
 git clone https://github.com/eskib0/MyKOS.git "$HOME\MyKOS"

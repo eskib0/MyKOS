@@ -172,15 +172,25 @@ function contextMeter(apiUrl, storeRuntime, cfg) {
   const id = String(apiUrl.searchParams.get("id") || "").trim();
   const conversation = id ? conversationById(state.data, id) : null;
   if (id && !conversation) return { status: 400, body: { error: "Conversación no encontrada." } };
-  const speed = ["fast", "balanced", "quality", "full"].includes(apiUrl.searchParams.get("speed")) ? apiUrl.searchParams.get("speed") : "balanced";
-  const presets = { fast: [16384, 768], balanced: [32768, 1536], quality: [65536, 3072], full: [131072, 8192] };
+  const speed = ["fast", "balanced", "quality", "full", "max"].includes(apiUrl.searchParams.get("speed")) ? apiUrl.searchParams.get("speed") : "balanced";
+  const presets = { fast: [32768, 4096], balanced: [65536, 8192], quality: [131072, 12288], full: [262144, 16384], max: [1048576, 32768] };
   let [numCtx, numPredict] = presets[speed];
   const attachments = Math.max(0, Math.min(4, Number(apiUrl.searchParams.get("attachments")) || 0));
   if (attachments) numCtx = Math.max(numCtx, 32768 * attachments);
   const model = String(apiUrl.searchParams.get("model") || "").trim();
-  if (model === "claude-sonnet-oauth") numCtx = 131072;
-  if (model.startsWith("openai-codex-oauth/")) numCtx = 258400;
-  if (model.startsWith("openai/")) numCtx = 128000;
+  const declaredCtx = Math.max(0, Number(apiUrl.searchParams.get("context_length")) || 0);
+  const REMOTE_PREFIXES = ["antigravity/", "qwen-cli/", "meta-ai/", "nvidia/", "bedrock/", "kimi/", "mistral/", "gemini/", "openrouter/", "openai-codex-oauth/", "openai/", "anthropic/", "grok/"];
+  const isRemote = REMOTE_PREFIXES.some((p) => model.startsWith(p)) || model === "claude-sonnet-oauth" || model === "gpt-live-1-codex";
+  if (speed === "max" && declaredCtx > 0) {
+    numCtx = Math.max(2048, declaredCtx);
+  } else if (declaredCtx > 0) {
+    numCtx = Math.min(numCtx, Math.max(2048, declaredCtx));
+  } else if (isRemote) {
+    if (model === "claude-sonnet-oauth") numCtx = Math.max(numCtx, 200000);
+    else if (model.startsWith("openai-codex-oauth/")) numCtx = Math.max(numCtx, 258400);
+    else if (model.startsWith("openai/")) numCtx = Math.max(numCtx, 256000);
+    else numCtx = Math.max(numCtx, 131072);
+  }
   const source = (Array.isArray(conversation?.messages) ? conversation.messages : []).filter(isObject).map((m) => ({ role: m.role, content: m.content, tool_calls: m.tool_calls, images: m.images }));
   const manualCompacted = Boolean(conversation?.context_summary);
   const manualOmitted = Number(conversation?.context_omitted_count || 0);
@@ -293,6 +303,29 @@ async function handleConversationApi(req, res, apiPath, apiUrl, storeRuntime) {
       return true;
     }
     if (req.method === "GET" && apiPath === "/api/conversations/export") {
+      if (apiUrl.searchParams.get("all") === "1") {
+        const list = [...data.conversations].sort((a, b) => String(b?.updated_at || "").localeCompare(String(a?.updated_at || "")));
+        const stamp = utcNow().slice(0, 10);
+        const sections = [
+          `# Archivo completo de conversaciones de MyKOS (${stamp})`,
+          "",
+          `- **Total de conversaciones:** ${list.length}`,
+          `- **Exportado:** ${utcNow()}`,
+          "",
+        ];
+        if (!list.length) {
+          sections.push("_No hay conversaciones guardadas._");
+        } else {
+          for (const conv of list) {
+            sections.push("---", "", conversationMarkdown(conv));
+          }
+        }
+        const body = Buffer.from(sections.join("\n"), "utf8");
+        res.statusCode = 200;
+        for (const [key, value] of Object.entries({ ...BASE_HEADERS, "Content-Type": "text/markdown; charset=utf-8", "Content-Length": body.length, "Content-Disposition": `attachment; filename="mykos-all-conversations-${stamp}.md"` })) res.setHeader(key, value);
+        res.end(body);
+        return true;
+      }
       const id = apiUrl.searchParams.get("id") || "";
       const conversation = conversationById(data, id);
       if (!conversation) sendJson(res, 404, { error: "Conversación no encontrada." });
@@ -351,6 +384,13 @@ async function handleConversationApi(req, res, apiPath, apiUrl, storeRuntime) {
       return true;
     }
     if (req.method === "DELETE" && apiPath === "/api/conversations") {
+      if (apiUrl.searchParams.get("all") === "1") {
+        const before = data.conversations.length;
+        data.conversations = [];
+        saveConversations(store, data, "gateway.conversations.delete_all");
+        sendJson(res, 200, { deleted: true, deleted_all: true, deleted_count: before, remaining: 0 });
+        return true;
+      }
       const id = apiUrl.searchParams.get("id") || "";
       if (!id) { sendJson(res, 400, { error: "Falta el identificador de la conversación." }); return true; }
       const before = data.conversations.length;
@@ -1141,8 +1181,8 @@ class ModelController {
     this.starting = null;
   }
 
-  async upstream(url, payload, timeoutMs = 900_000) {
-    const result = await jsonRequest(`${url}/v1/chat/completions`, payload, timeoutMs);
+  async upstream(url, payload, timeoutMs = 900_000, signal = null) {
+    const result = await jsonRequest(`${url}/v1/chat/completions`, payload, timeoutMs, {}, signal);
     if (result.status >= 400) {
       const message = result.body?.error?.message || result.body?.error || `el motor devolvió HTTP ${result.status}`;
       throw new Error(String(message).slice(0, 800));
@@ -1322,7 +1362,8 @@ class ModelController {
     return cleanKey;
   }
 
-  async request(provider, payload) {
+  async request(provider, payload, signal = null) {
+    if (signal?.aborted) throw Object.assign(new Error("Generación detenida por el usuario."), { name: "AbortError" });
     if (provider === "llama_cpp") {
       await this.unloadOllama().catch(() => {});
       const resolved = await this.resolveLlamaModelId(payload?.model);
@@ -1330,15 +1371,15 @@ class ModelController {
         payload.model = resolved;
       }
       await this.ensureLlama(payload?.model);
-      return this.upstream(this.config.llamaUrl, payload);
+      return this.upstream(this.config.llamaUrl, payload, 900_000, signal);
     }
     if (provider === "strata") {
       await this.ensureStrata();
-      return this.upstream(this.config.strataUrl, payload);
+      return this.upstream(this.config.strataUrl, payload, 900_000, signal);
     }
     if (provider === "ollama") {
       await this.stopLlama();
-      const result = await jsonRequest(`${this.config.ollamaUrl}/api/chat`, payload, 900_000);
+      const result = await jsonRequest(`${this.config.ollamaUrl}/api/chat`, payload, 900_000, {}, signal);
       if (result.status >= 400) {
         const message = result.body?.error || `Ollama devolvió HTTP ${result.status}`;
         throw new Error(String(message).slice(0, 800));
@@ -2868,13 +2909,14 @@ export default {
             // Sin esto, generation.options queda vacío y Ollama usa su num_predict por defecto
             // (~128 tokens), lo que corta las respuestas a mitad de frase.
             const GENERATION_PRESETS = {
-              fast:     { num_ctx: 16384,  num_predict: 2048 },
-              balanced: { num_ctx: 32768,  num_predict: 4096 },
-              quality:  { num_ctx: 65536,  num_predict: 6144 },
-              full:     { num_ctx: 131072, num_predict: 8192 },
+              fast:     { num_ctx: 32768,   num_predict: 4096 },
+              balanced: { num_ctx: 65536,   num_predict: 8192 },
+              quality:  { num_ctx: 131072,  num_predict: 12288 },
+              full:     { num_ctx: 262144,  num_predict: 16384 },
+              max:      { num_ctx: 1048576, num_predict: 32768 },
             };
             const CREATIVITY_TEMPERATURE = { precise: 0.2, balanced: 0.5, creative: 0.8 };
-            const speed      = ["fast","balanced","quality","full"].includes(generationRaw.speed)      ? generationRaw.speed      : "balanced";
+            const speed      = ["fast","balanced","quality","full","max"].includes(generationRaw.speed) ? generationRaw.speed      : "balanced";
             const creativity = ["precise","balanced","creative"].includes(generationRaw.creativity)    ? generationRaw.creativity : "balanced";
             const effort     = ["off","low","medium","high"].includes(generationRaw.effort)            ? generationRaw.effort     : "off";
             const preset     = GENERATION_PRESETS[speed];
@@ -2882,6 +2924,13 @@ export default {
             // si no, usar el preset basado en speed.
             const rawOpts = isObject(generationRaw.options) ? generationRaw.options : {};
             const thinkValue = generationRaw.think ?? (effort !== "off" ? effort : false);
+            const declaredModelCtx = Math.max(0, Number(generationRaw.context_length) || 0);
+            let resolvedNumCtx = Number(rawOpts.num_ctx) || preset.num_ctx;
+            if (speed === "max" && declaredModelCtx > 0) {
+              resolvedNumCtx = Math.max(2048, declaredModelCtx);
+            } else if (declaredModelCtx > 0) {
+              resolvedNumCtx = Math.min(resolvedNumCtx, Math.max(2048, declaredModelCtx));
+            }
             const generation = {
               effort,
               speed,
@@ -2889,7 +2938,7 @@ export default {
               thinking_supported: Boolean(generationRaw.thinking_supported),
               think: thinkValue,
               options: {
-                num_ctx:     Number(rawOpts.num_ctx)     || preset.num_ctx,
+                num_ctx:     resolvedNumCtx,
                 num_predict: Number(rawOpts.num_predict) || (thinkValue ? Math.max(preset.num_predict, 2048) : preset.num_predict),
                 temperature: Number(rawOpts.temperature) || CREATIVITY_TEMPERATURE[creativity],
               },
@@ -2899,7 +2948,8 @@ export default {
             const REMOTE_PREFIXES = ["antigravity/", "qwen-cli/", "meta-ai/", "nvidia/", "bedrock/", "kimi/", "mistral/", "gemini/", "openrouter/", "openai-codex-oauth/", "openai/", "anthropic/", "grok/"];
             const isRemote = REMOTE_PREFIXES.some((p) => model.startsWith(p)) || model === "claude-sonnet-oauth" || model === "gpt-live-1-codex";
             if (isRemote) {
-              generation.options.num_ctx = Math.max(generation.options.num_ctx, 128000);
+              const remoteFloor = declaredModelCtx > 0 ? Math.min(declaredModelCtx, Math.max(resolvedNumCtx, 131072)) : Math.max(resolvedNumCtx, 131072);
+              generation.options.num_ctx = Math.max(generation.options.num_ctx, remoteFloor);
             }
 
             // — Contexto: mensajes de la conversación → array para el modelo —
@@ -2948,28 +2998,45 @@ export default {
 
             controlPlane.activity.update(activityId, { status: "working", phase: "model", label: "Trabajando.", detail: `${model} — esperando respuesta del modelo.` });
 
+            const chatAbort = new AbortController();
+            const onClientClose = () => {
+              if (!res.writableEnded && !chatAbort.signal.aborted) {
+                chatAbort.abort(Object.assign(new Error("Generación detenida por el usuario."), { name: "AbortError" }));
+              }
+            };
+            res.on("close", onClientClose);
+
             let result;
             const remoteStartedAt = Date.now();
-            if (isRemote) {
-              result = await worker.remoteModel(model, preparedMessages, requestedConvId, generation, null, String(chatPayload.permission_mode || "supervisado"));
-            } else {
-              if (!controlPlane.chatLoopEnabled) {
-                sendJson(res, 409, { error: "El bucle de chat del Gateway está apagado (chatLoop.enabled)." });
-                recordApiResult(409, { owner: "mykos-gateway" });
-                return true;
+            try {
+              if (isRemote) {
+                result = await worker.remoteModel(model, preparedMessages, requestedConvId, generation, chatAbort.signal, String(chatPayload.permission_mode || "supervisado"));
+              } else {
+                if (!controlPlane.chatLoopEnabled) {
+                  sendJson(res, 409, { error: "El bucle de chat del Gateway está apagado (chatLoop.enabled)." });
+                  recordApiResult(409, { owner: "mykos-gateway" });
+                  return true;
+                }
+                result = await runChatLoop(
+                  {
+                    model,
+                    messages: withTimeOnLastUser(preparedMessages.map((item, index) => (index === 0 && item.role === "system" ? { ...item, content: stripTimeLine(item.content) } : item))),
+                    conversation_id: requestedConvId,
+                    supports_vision: Boolean(catalog.supports_vision),
+                    generation,
+                    activity_id: activityId,
+                    permission_mode: String(chatPayload.permission_mode || "supervisado"),
+                    signal: chatAbort.signal,
+                  },
+                  { model: controlPlane.model, authority: controlPlane.authority, worker, now: utcNow },
+                );
               }
-              result = await runChatLoop(
-                {
-                  model,
-                  messages: withTimeOnLastUser(preparedMessages.map((item, index) => (index === 0 && item.role === "system" ? { ...item, content: stripTimeLine(item.content) } : item))),
-                  conversation_id: requestedConvId,
-                  supports_vision: Boolean(catalog.supports_vision),
-                  generation,
-                  activity_id: activityId,
-                  permission_mode: String(chatPayload.permission_mode || "supervisado"),
-                },
-                { model: controlPlane.model, authority: controlPlane.authority, worker, now: utcNow },
-              );
+            } finally {
+              res.off("close", onClientClose);
+            }
+            if (chatAbort.signal.aborted || res.writableEnded) {
+              controlPlane.activity.update(activityId, { status: "idle", phase: "done", label: "Detenido." });
+              return true;
             }
 
             controlPlane.activity.update(activityId, { status: "idle", phase: "done", label: "Listo." });
@@ -3011,6 +3078,10 @@ export default {
             sendJson(res, 200, responsePayload);
             recordApiResult(200, { owner: "mykos-gateway", model });
           } catch (chatError) {
+            if (chatError?.name === "AbortError" || res.writableEnded || res.destroyed) {
+              controlPlane.activity.update(String(chatPayload?.activity_id ?? ""), { status: "idle", phase: "done", label: "Detenido." });
+              return true;
+            }
             controlPlane.activity.update(String(chatPayload?.activity_id ?? ""), { status: "error", phase: "done", label: "Error." });
             const msg = String(chatError?.message || "Error interno del chat.").slice(0, 400);
             sendJson(res, 502, { error: msg });

@@ -45,11 +45,29 @@
             <span>Conversaciones</span>
             <span id="conversation-count" class="section-count">0</span>
           </div>
-          <button id="toggle-conversations" class="section-toggle-btn" type="button" aria-expanded="true" aria-controls="conversation-list" title="Ocultar conversaciones" aria-label="Ocultar conversaciones">
-            <svg class="toggle-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
-          </button>
+          <div class="section-heading-actions">
+            <button id="export-all-conversations" class="section-toggle-btn" type="button" title="Exportar todas las conversaciones (.md)" aria-label="Exportar todas las conversaciones" disabled>
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+            </button>
+            <button id="delete-all-conversations" class="section-toggle-btn section-action-danger" type="button" title="Eliminar todas las conversaciones" aria-label="Eliminar todas las conversaciones" disabled>
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="3 6 5 6 21 6"></polyline>
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                <path d="M10 11v6"></path>
+                <path d="M14 11v6"></path>
+                <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+              </svg>
+            </button>
+            <button id="toggle-conversations" class="section-toggle-btn" type="button" aria-expanded="true" aria-controls="conversation-list" title="Ocultar conversaciones" aria-label="Ocultar conversaciones">
+              <svg class="toggle-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+          </div>
         </div>
         <div id="conversation-list" class="conversation-list" aria-label="Historial de conversaciones"></div>
       </section>
@@ -310,12 +328,13 @@
             <option value="medium">Medio</option>
             <option value="high">Alto · más profundo</option>
           </select>
-          <label for="model-speed">Rapidez</label>
+          <label for="model-speed">Contexto y rapidez</label>
           <select id="model-speed">
-            <option value="fast">Rápida · respuestas más cortas</option>
-            <option value="balanced">Equilibrada</option>
-            <option value="quality">Calidad · más contexto y longitud</option>
-            <option value="full">Full Session · 131K · máximo contexto</option>
+            <option value="fast">Rápida · 32K · respuestas ágiles</option>
+            <option value="balanced">Equilibrada · 64K</option>
+            <option value="quality">Calidad · 128K · sesiones largas</option>
+            <option value="full">Full Session · 256K · contexto masivo</option>
+            <option value="max">Máximo nativo · hasta 1M–2M (auto por modelo)</option>
           </select>
           <label for="model-creativity">Creatividad</label>
           <select id="model-creativity">
@@ -340,7 +359,7 @@
           </div>
           <label class="benchmark-full-option">
             <input id="benchmark-include-full" type="checkbox">
-            Incluir Full Session · 131K
+            Incluir Full Session · 256K
           </label>
           <div id="benchmark-status" class="muted">Todavía no hay mediciones.</div>
           <div id="benchmark-list" class="benchmark-list"></div>
@@ -451,9 +470,9 @@
           <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-label="Mostrar u ocultar panel MyKOS" aria-controls="sidebar" aria-expanded="true" title="Panel MyKOS">panel MyKOS</button>
         </div>
         <div class="session-actions" aria-label="Acciones de sesión">
-          <button id="header-update-pill" class="header-update-pill up-to-date" type="button" title="MyKOS v2.8.0 · En línea (clic para abrir Gestión local)">
+          <button id="header-update-pill" class="header-update-pill up-to-date" type="button" title="MyKOS v3.0.0 · En línea (clic para abrir Gestión local)">
             <span class="update-pulse-dot" aria-hidden="true"></span>
-            <span id="header-update-label">v2.8.0</span>
+            <span id="header-update-label">v3.0.0</span>
           </button>
           <label for="permission-mode-select" class="permission-mode-label" title="Controla qué puede hacer MyKOS sin tu intervención: solo leer, pedir tu aprobación cada vez, o acceso total con permiso permanente.">
             Permisos:
@@ -563,7 +582,10 @@
             <svg class="voice-input-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14.5a3.5 3.5 0 0 0 3.5-3.5V6a3.5 3.5 0 0 0-7 0v5a3.5 3.5 0 0 0 3.5 3.5Zm-6-3.5a6 6 0 0 0 12 0h-1.5a4.5 4.5 0 0 1-9 0H6Zm5.25 6.42V21h1.5v-3.58A6.01 6.01 0 0 0 18 12h-1.5a4.5 4.5 0 0 0-9 0H6a6.01 6.01 0 0 0 5.25 5.42Z"/></svg><span id="voice-input-label">Llamar</span>
           </button>
           <button id="voice-hangup-button" class="voice-hangup-button" type="button" hidden title="Colgar la llamada">Colgar</button>
-          <button id="send-button" type="submit">Enviar</button>
+          <button id="send-button" class="send-action-button" type="submit" title="Enviar mensaje (Enter)" aria-label="Enviar mensaje">
+            <svg class="send-icon-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l-7 7 1.4 1.4L11 7.8V20h2V7.8l4.6 4.6L19 11l-7-7z"/></svg>
+            <svg class="send-icon-stop" viewBox="0 0 24 24" aria-hidden="true" hidden><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>
+          </button>
         </div>
       </form>
 

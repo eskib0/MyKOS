@@ -263,7 +263,7 @@ OLLAMA_CATALOG_MAX_RESULTS = 30
 CLAUDE_MODEL_NAME = "claude-sonnet-oauth"
 CLAUDE_MODEL_LABEL = "Claude Sonnet · OAuth"
 CLAUDE_CLI_MODEL = os.environ.get("MYKOS_CLAUDE_MODEL", "sonnet").strip() or "sonnet"
-CLAUDE_CONTEXT_LENGTH = 131_072
+CLAUDE_CONTEXT_LENGTH = 200_000
 CLAUDE_REQUEST_TIMEOUT_SECONDS = 15 * 60
 OPENROUTER_REQUEST_TIMEOUT_SECONDS = 15 * 60
 # NVIDIA NIM has occasionally left a transport request open; keep MyKOS responsive.
@@ -414,15 +414,15 @@ CONTEXT_WARNING_RATIO = 0.70
 CONTEXT_CRITICAL_RATIO = 0.92
 MAX_CONTEXT_SUMMARY_CHARS = 2_400
 GENERATION_EFFORTS = {"off", "low", "medium", "high"}
-GENERATION_SPEEDS = {"fast", "balanced", "quality", "full"}
+GENERATION_SPEEDS = {"fast", "balanced", "quality", "full", "max"}
 GENERATION_CREATIVITY = {"precise", "balanced", "creative"}
 GENERATION_PRESETS = {
-    # Remote providers often expose large windows (and NVIDIA may report 0),
-    # so the local presets must not reduce every chat to an 8K window.
-    "fast": {"num_ctx": 16384, "num_predict": 2048},
-    "balanced": {"num_ctx": 32768, "num_predict": 4096},
-    "quality": {"num_ctx": 65536, "num_predict": 6144},
-    "full": {"num_ctx": 131072, "num_predict": 8192},
+    # Escala moderna para modelos locales (Qwen 4 / Llama 4 / Gemma 4) y nube (256K–2M).
+    "fast": {"num_ctx": 32768, "num_predict": 4096},
+    "balanced": {"num_ctx": 65536, "num_predict": 8192},
+    "quality": {"num_ctx": 131072, "num_predict": 12288},
+    "full": {"num_ctx": 262144, "num_predict": 16384},
+    "max": {"num_ctx": 1048576, "num_predict": 32768},
 }
 CREATIVITY_TEMPERATURE = {"precise": 0.2, "balanced": 0.5, "creative": 0.8}
 BENCHMARK_OUTPUT_TOKENS = 192
@@ -443,8 +443,8 @@ BENCHMARK_PROFILES = {
         "generation": {"effort": "high", "speed": "quality", "creativity": "precise"},
     },
     "full": {
-        "label": "Full Session · 131K",
-        "description": "Contexto máximo configurado; puede consumir bastante memoria.",
+        "label": "Full Session · 256K",
+        "description": "Contexto máximo de sesión (256K); puede consumir bastante memoria.",
         "generation": {"effort": "high", "speed": "full", "creativity": "precise"},
     },
 }
@@ -1997,17 +1997,16 @@ def normalise_generation_settings(
         except (TypeError, ValueError):
             attachment_count = 1
         num_ctx = max(num_ctx, ATTACHMENT_NUM_CTX * attachment_count)
-    if context_length > 0:
+    if speed == "max" and context_length > 0:
+        num_ctx = max(2048, context_length)
+    elif context_length > 0:
         num_ctx = min(num_ctx, max(2048, context_length))
     if selected_model.get("provider") == "anthropic_oauth":
-        # Claude Code manages the real tokenizer/context window. MyKOS keeps a
-        # conservative 131K display budget instead of pretending that the
-        # short Ollama presets are Claude's actual context limit.
-        num_ctx = CLAUDE_CONTEXT_LENGTH
+        num_ctx = max(num_ctx, CLAUDE_CONTEXT_LENGTH)
     elif selected_model.get("provider") == "openai_codex_oauth":
-        num_ctx = 258_400
+        num_ctx = max(num_ctx, 258_400)
     elif selected_model.get("provider") == "openai_api":
-        num_ctx = 128_000
+        num_ctx = max(num_ctx, context_length or 256_000)
 
     thinking_capable = bool(selected_model.get("thinking_capable"))
     # Los modelos locales con razonamiento (p. ej. Qwen3.6) alucinan y afirman acciones que no han
@@ -2927,7 +2926,7 @@ def run_openrouter_until_result(
         raise RuntimeError(f"Modelo OpenRouter no reconocido: {model}")
     generation = generation if isinstance(generation, dict) else {}
     speed = str(generation.get("speed", "balanced")).strip().casefold()
-    max_tokens = {"fast": 2048, "balanced": 4096, "quality": 6144, "full": 8192}.get(speed, 4096)
+    max_tokens = GENERATION_PRESETS.get(speed, GENERATION_PRESETS["balanced"])["num_predict"]
     creativity = str(generation.get("creativity", "precise")).strip().casefold()
     temperature = {"precise": 0.2, "balanced": 0.5, "creative": 0.8}.get(creativity, 0.2)
     model_id = model.removeprefix("openrouter/")
@@ -3216,7 +3215,7 @@ def run_bedrock_until_result(
         raise RuntimeError(f"Modelo Amazon Bedrock no reconocido: {model}")
     generation = generation if isinstance(generation, dict) else {}
     speed = str(generation.get("speed", "balanced")).strip().casefold()
-    max_tokens = {"fast": 2048, "balanced": 4096, "quality": 6144, "full": 8192}.get(speed, 4096)
+    max_tokens = GENERATION_PRESETS.get(speed, GENERATION_PRESETS["balanced"])["num_predict"]
     creativity = str(generation.get("creativity", "precise")).strip().casefold()
     temperature = {"precise": 0.2, "balanced": 0.5, "creative": 0.8}.get(creativity, 0.2)
     return _run_openai_json_tool_loop(
@@ -3252,7 +3251,7 @@ def run_nvidia_until_result(
         raise RuntimeError(f"Modelo NVIDIA no reconocido: {model}")
     generation = generation if isinstance(generation, dict) else {}
     speed = str(generation.get("speed", "balanced")).strip().casefold()
-    max_tokens = {"fast": 2048, "balanced": 4096, "quality": 6144, "full": 8192}.get(speed, 4096)
+    max_tokens = GENERATION_PRESETS.get(speed, GENERATION_PRESETS["balanced"])["num_predict"]
     creativity = str(generation.get("creativity", "precise")).strip().casefold()
     temperature = {"precise": 0.2, "balanced": 0.5, "creative": 0.8}.get(creativity, 0.2)
     return _run_openai_json_tool_loop(
@@ -3290,7 +3289,7 @@ def run_kimi_until_result(
         raise RuntimeError("Kimi API está disponible en MyKOS solo para texto por ahora.")
     generation = generation if isinstance(generation, dict) else {}
     speed = str(generation.get("speed", "balanced")).strip().casefold()
-    max_tokens = {"fast": 2048, "balanced": 4096, "quality": 6144, "full": 8192}.get(speed, 4096)
+    max_tokens = GENERATION_PRESETS.get(speed, GENERATION_PRESETS["balanced"])["num_predict"]
     creativity = str(generation.get("creativity", "precise")).strip().casefold()
     temperature = {"precise": 0.2, "balanced": 0.5, "creative": 0.8}.get(creativity, 0.2)
     return _run_openai_json_tool_loop(
@@ -3327,7 +3326,7 @@ def run_grok_until_result(
         raise RuntimeError(f"Modelo Grok no reconocido: {model}")
     generation = generation if isinstance(generation, dict) else {}
     speed = str(generation.get("speed", "balanced")).strip().casefold()
-    max_tokens = {"fast": 2048, "balanced": 4096, "quality": 8192, "full": 16384}.get(speed, 4096)
+    max_tokens = GENERATION_PRESETS.get(speed, GENERATION_PRESETS["balanced"])["num_predict"]
     creativity = str(generation.get("creativity", "precise")).strip().casefold()
     temperature = {"precise": 0.2, "balanced": 0.5, "creative": 0.8}.get(creativity, 0.2)
     auth = grok_auth_status()
@@ -3369,7 +3368,7 @@ def run_gemini_until_result(
         raise RuntimeError(f"Modelo Gemini no reconocido: {model}")
     generation = generation if isinstance(generation, dict) else {}
     speed = str(generation.get("speed", "balanced")).strip().casefold()
-    max_tokens = {"fast": 2048, "balanced": 4096, "quality": 6144, "full": 8192}.get(speed, 4096)
+    max_tokens = GENERATION_PRESETS.get(speed, GENERATION_PRESETS["balanced"])["num_predict"]
     creativity = str(generation.get("creativity", "precise")).strip().casefold()
     temperature = {"precise": 0.2, "balanced": 0.5, "creative": 0.8}.get(creativity, 0.2)
     return _run_openai_json_tool_loop(
@@ -3438,7 +3437,7 @@ def run_mistral_until_result(
         raise RuntimeError(f"Modelo Mistral no reconocido: {model}")
     generation = generation if isinstance(generation, dict) else {}
     speed = str(generation.get("speed", "balanced")).strip().casefold()
-    max_tokens = {"fast": 2048, "balanced": 4096, "quality": 6144, "full": 8192}.get(speed, 4096)
+    max_tokens = GENERATION_PRESETS.get(speed, GENERATION_PRESETS["balanced"])["num_predict"]
     creativity = str(generation.get("creativity", "precise")).strip().casefold()
     temperature = {"precise": 0.2, "balanced": 0.5, "creative": 0.8}.get(creativity, 0.2)
     return _run_openai_json_tool_loop(
@@ -3474,7 +3473,7 @@ def run_meta_ai_until_result(
         raise RuntimeError(f"Modelo Meta AI no reconocido: {model}")
     generation = generation if isinstance(generation, dict) else {}
     speed = str(generation.get("speed", "balanced")).strip().casefold()
-    max_tokens = {"fast": 2048, "balanced": 4096, "quality": 6144, "full": 8192}.get(speed, 4096)
+    max_tokens = GENERATION_PRESETS.get(speed, GENERATION_PRESETS["balanced"])["num_predict"]
     creativity = str(generation.get("creativity", "precise")).strip().casefold()
     temperature = {"precise": 0.2, "balanced": 0.5, "creative": 0.8}.get(creativity, 0.2)
     is_api = "muse" in model.lower() or (

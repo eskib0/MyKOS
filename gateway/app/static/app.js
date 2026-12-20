@@ -239,6 +239,8 @@ const elements = {
   newChat: document.querySelector("#new-chat"),
   historySection: document.querySelector("#history-section"),
   toggleConversations: document.querySelector("#toggle-conversations"),
+  exportAllConversations: document.querySelector("#export-all-conversations"),
+  deleteAllConversations: document.querySelector("#delete-all-conversations"),
   conversationList: document.querySelector("#conversation-list"),
   conversationCount: document.querySelector("#conversation-count"),
   privacyNote: document.querySelector("#privacy-note"),
@@ -1438,7 +1440,7 @@ async function checkSystemUpdates(force = false) {
         elements.headerUpdatePill.hidden = false;
         elements.headerUpdatePill.classList.remove("has-update");
         elements.headerUpdatePill.classList.add("up-to-date");
-        const curVer = data.current_version ? `v${data.current_version.replace(/^v/, "")}` : "v2.8.0";
+        const curVer = data.current_version ? `v${data.current_version.replace(/^v/, "")}` : "v3.0.0";
         elements.headerUpdatePill.title = `MyKOS ${curVer} · En línea (haz clic para abrir Gestión local)`;
         if (elements.headerUpdateLabel) {
           elements.headerUpdateLabel.textContent = curVer;
@@ -1816,10 +1818,13 @@ function generationStore() {
 }
 
 function currentGeneration() {
+  const model = state.models.find((item) => item.name === selectedModel());
+  const ctx = Number(model?.context_length) || 0;
   return {
     effort: elements.modelEffort.value || "off",
     speed: elements.modelSpeed.value || "balanced",
     creativity: elements.modelCreativity.value || "balanced",
+    ...(ctx > 0 ? { context_length: ctx } : {}),
   };
 }
 
@@ -1841,10 +1846,11 @@ function syncModelGenerationControls() {
     option.disabled = option.value !== "off" && !supportsThinking;
   }
   if (!supportsThinking) elements.modelEffort.value = "off";
+  const ctxHint = model?.context_length ? ` Contexto máximo detectado: ${formatNumber(model.context_length)} tokens.` : "";
   elements.modelTuningMeta.textContent = model
     ? supportsThinking
-      ? `Este modelo admite razonamiento. Contexto máximo detectado: ${formatNumber(model.context_length)} tokens.`
-      : "Este modelo no anuncia razonamiento; el esfuerzo se mantendrá desactivado."
+      ? `Este modelo admite razonamiento.${ctxHint}`
+      : `Este modelo no anuncia razonamiento; el esfuerzo se mantendrá desactivado.${ctxHint}`
     : "Selecciona un modelo para ajustar su respuesta.";
 }
 
@@ -1858,15 +1864,46 @@ function formatContextNumber(value) {
   return Number.isFinite(number) && number >= 0 ? number.toLocaleString("es-ES") : "—";
 }
 
+function formatContextCompact(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) return "—";
+  if (number < 1000) return String(Math.round(number));
+  // Etiquetas limpias para potencias de 2 / ventanas estándar (32K, 64K, 128K, 256K, 512K, 1M, 2M)
+  const known = [
+    [2097152, "2M"], [2000000, "2M"],
+    [1048576, "1M"], [1000000, "1M"],
+    [524288, "512K"], [512000, "512K"],
+    [262144, "256K"], [258400, "258K"], [256000, "256K"],
+    [200000, "200K"],
+    [131072, "128K"], [128000, "128K"],
+    [65536, "64K"], [64000, "64K"],
+    [32768, "32K"], [32000, "32K"],
+    [16384, "16K"], [8192, "8K"],
+  ];
+  for (const [exact, label] of known) {
+    if (number === exact) return label;
+  }
+  if (number >= 1_000_000) {
+    const m = number / 1_000_000;
+    return `${m >= 10 || Number.isInteger(m) ? Math.round(m) : m.toFixed(1).replace(".", ",")}M`;
+  }
+  const k = number / 1000;
+  return `${k >= 100 || Number.isInteger(k) ? Math.round(k) : k.toFixed(1).replace(".", ",")}K`;
+}
+
 function contextQuery() {
   const generation = currentGeneration();
-  return new URLSearchParams({
+  const params = new URLSearchParams({
     model: selectedModel(),
     effort: generation.effort,
     speed: generation.speed,
     creativity: generation.creativity,
     attachments: String(state.attachments.length),
   });
+  if (generation.context_length > 0) {
+    params.set("context_length", String(generation.context_length));
+  }
+  return params;
 }
 
 function renderContextMeter(info) {
@@ -1884,7 +1921,7 @@ function renderContextMeter(info) {
   const level = ["ok", "warning", "critical"].includes(info.level) ? info.level : "ok";
   elements.contextMeter.className = `context-meter ${level}`;
   elements.contextMeterLabel.textContent = maximum
-    ? `${formatContextNumber(estimated)} / ${formatContextNumber(maximum)}`
+    ? `${formatContextCompact(estimated)} / ${formatContextCompact(maximum)}`
     : "—";
   elements.contextMeterBar.style.width = `${percent}%`;
 
@@ -1927,7 +1964,7 @@ const fallbackBenchmarkProfiles = [
   { id: "fast", label: "Rápido", description: "Contexto corto y respuesta ágil." },
   { id: "balanced", label: "Equilibrado", description: "Punto de referencia para el uso diario." },
   { id: "deep", label: "Profundo", description: "Más contexto y razonamiento cuando el modelo lo admite." },
-  { id: "full", label: "Full Session · 131K", description: "Contexto máximo configurado; puede consumir bastante memoria." },
+  { id: "full", label: "Full Session · 256K", description: "Contexto máximo de sesión (256K); puede consumir bastante memoria." },
 ];
 
 function benchmarkProfiles() {
@@ -2544,7 +2581,10 @@ function updateVoiceModeButton() {
 function renderConversationList() {
   elements.conversationList.replaceChildren();
   elements.conversationCount.textContent = String(state.conversations.length);
-  if (!state.conversations.length) {
+  const hasConversations = state.conversations.length > 0;
+  if (elements.exportAllConversations) elements.exportAllConversations.disabled = !hasConversations;
+  if (elements.deleteAllConversations) elements.deleteAllConversations.disabled = !hasConversations;
+  if (!hasConversations) {
     const empty = document.createElement("div");
     empty.className = "conversation-empty";
     empty.textContent = "Todavía no hay conversaciones.";
@@ -5068,6 +5108,33 @@ async function exportCurrentSession() {
   window.location.href = `/api/conversations/export?id=${encodeURIComponent(state.conversationId)}`;
 }
 
+async function exportAllConversations() {
+  if (!state.conversations.length) {
+    addBubble("assistant", "No hay conversaciones guardadas para exportar.", true);
+    return;
+  }
+  window.location.href = "/api/conversations/export?all=1";
+}
+
+async function deleteAllConversations() {
+  const count = state.conversations.length;
+  if (!count) return;
+  if (!window.confirm(`¿Eliminar definitivamente las ${count} conversaciones guardadas?\n\nSi quieres conservar una copia antes, pulsa Cancelar y usa el botón de exportar (⬇).`)) {
+    return;
+  }
+  try {
+    await api("/api/conversations?all=1", { method: "DELETE" });
+    state.conversationId = "";
+    localStorage.removeItem("mykos-conversation");
+    showWelcome();
+    await loadContextMeter();
+    await loadConversations();
+    await loadApprovals();
+  } catch (error) {
+    addBubble("assistant", error.message, true);
+  }
+}
+
 async function compactCurrentContext() {
   if (!state.conversationId) {
     addBubble("assistant", "No hay una conversación activa para compactar.", true);
@@ -5123,10 +5190,46 @@ function closeHelpPanel() {
   elements.helpPanel.hidden = true;
 }
 
+function setSendButtonMode(isGenerating) {
+  if (!elements.send) return;
+  const arrow = elements.send.querySelector(".send-icon-arrow");
+  const stop = elements.send.querySelector(".send-icon-stop");
+  elements.send.disabled = false;
+  if (isGenerating) {
+    elements.send.type = "button";
+    elements.send.classList.add("is-stop");
+    elements.send.title = "Detener modelo en seco (Esc)";
+    elements.send.setAttribute("aria-label", "Detener generación");
+    if (arrow) arrow.hidden = true;
+    if (stop) stop.hidden = false;
+  } else {
+    elements.send.type = "submit";
+    elements.send.classList.remove("is-stop");
+    elements.send.title = "Enviar mensaje (Enter)";
+    elements.send.setAttribute("aria-label", "Enviar mensaje");
+    if (arrow) arrow.hidden = false;
+    if (stop) stop.hidden = true;
+  }
+}
+
+function stopCurrentGeneration() {
+  if (state.chatAbortController) {
+    try { state.chatAbortController.abort(); } catch {}
+    state.chatAbortController = null;
+  }
+  if (state.localVoiceAbortController) {
+    try { state.localVoiceAbortController.abort(); } catch {}
+  }
+}
+
 async function sendMessage(event) {
   event.preventDefault();
+  if (state.busy) {
+    stopCurrentGeneration();
+    return;
+  }
   const message = elements.input.value.trim();
-  if ((!message && !state.attachments.length) || state.busy || !selectedModel()) return;
+  if ((!message && !state.attachments.length) || !selectedModel()) return;
   if (["/help", "/ayuda", "ayuda"].includes(message.toLowerCase()) && !state.attachments.length) {
     elements.input.value = "";
     await openHelpPanel();
@@ -5152,7 +5255,9 @@ async function sendMessage(event) {
     return;
   }
   state.busy = true;
-  elements.send.disabled = true;
+  const chatAbort = new AbortController();
+  state.chatAbortController = chatAbort;
+  setSendButtonMode(true);
   const activityId = beginActivity();
   let waitingForApproval = false;
   elements.input.value = "";
@@ -5166,6 +5271,7 @@ async function sendMessage(event) {
   try {
     const data = await api("/api/chat", {
       method: "POST",
+      signal: chatAbort.signal,
       body: JSON.stringify({
         message: message || "Analiza los archivos adjuntos.",
         attachments: attachmentIds,
@@ -5195,12 +5301,18 @@ async function sendMessage(event) {
       loadSwarmStatus({ schedule: true });
     }
   } catch (error) {
-    addBubble("assistant", error.message, true);
-    endActivity(error.message);
+    if (error?.name === "AbortError" || chatAbort.signal.aborted) {
+      addBubble("assistant", "⏹ Generación detenida por el usuario.", false);
+      endActivity("Generación detenida.");
+    } else {
+      addBubble("assistant", error.message, true);
+      endActivity(error.message);
+    }
   } finally {
+    if (state.chatAbortController === chatAbort) state.chatAbortController = null;
     if (state.activityId) endActivity("", waitingForApproval);
     state.busy = false;
-    elements.send.disabled = false;
+    setSendButtonMode(false);
     elements.input.focus();
   }
 }
@@ -5222,11 +5334,28 @@ async function newConversation() {
 }
 
 elements.composer.addEventListener("submit", sendMessage);
+elements.send?.addEventListener("click", (event) => {
+  if (state.busy && elements.send.classList.contains("is-stop")) {
+    event.preventDefault();
+    stopCurrentGeneration();
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && state.busy && state.chatAbortController) {
+    const helpOpen = elements.helpPanel && !elements.helpPanel.hidden;
+    if (!helpOpen) {
+      event.preventDefault();
+      stopCurrentGeneration();
+    }
+  }
+});
 elements.newChat.addEventListener("click", newConversation);
 elements.deleteSession.addEventListener("click", () => {
   if (state.conversationId) deleteConversation(state.conversationId);
 });
 elements.exportSession.addEventListener("click", exportCurrentSession);
+elements.exportAllConversations?.addEventListener("click", exportAllConversations);
+elements.deleteAllConversations?.addEventListener("click", deleteAllConversations);
 elements.compactContext.addEventListener("click", compactCurrentContext);
 elements.helpCommands.addEventListener("click", openHelpPanel);
 elements.helpClose.addEventListener("click", closeHelpPanel);

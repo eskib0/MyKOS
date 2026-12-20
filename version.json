@@ -1,7 +1,7 @@
 {
   "name": "MyKOS",
-  "version": "2.8.0",
-  "codename": "Super Panel, Unified Local Voice & Muse Igorito",
+  "version": "3.0.0",
+  "codename": "Super Panel, Unified Local Voice, 2M Context & Instant Stop",
   "released": "2026-12-20",
   "channel": "stable",
   "repository": "eskib0/MyKOS"

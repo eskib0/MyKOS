@@ -20,7 +20,7 @@ from worker_helpers import ApiError
 CLAUDE_MODEL_NAME = "claude-sonnet-oauth"
 CLAUDE_MODEL_LABEL = "Claude Sonnet · OAuth"
 CLAUDE_CLI_MODEL = os.environ.get("MYKOS_CLAUDE_MODEL", "sonnet").strip() or "sonnet"
-CLAUDE_CONTEXT_LENGTH = 131_072
+CLAUDE_CONTEXT_LENGTH = 200_000
 CLAUDE_STATUS_CACHE_SECONDS = 30.0
 CLAUDE_STATUS_LOCK = threading.Lock()
 CLAUDE_STATUS_CACHE: dict[str, Any] = {"checked_at": 0.0, "status": None}

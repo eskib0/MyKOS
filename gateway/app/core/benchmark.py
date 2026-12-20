@@ -26,8 +26,8 @@ BENCHMARK_PROFILES = {
         "generation": {"effort": "high", "speed": "quality", "creativity": "precise"},
     },
     "full": {
-        "label": "Full Session · 131K",
-        "description": "Contexto máximo configurado; puede consumir bastante memoria.",
+        "label": "Full Session · 256K",
+        "description": "Contexto máximo de sesión (256K); puede consumir bastante memoria.",
         "generation": {"effort": "high", "speed": "full", "creativity": "precise"},
     },
     "coding": {
