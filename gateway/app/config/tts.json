@@ -1,3 +1,4 @@
 {
-  "engine": "omnivoice"
+  "engine": "phonon",
+  "voice": "Igor"
 }

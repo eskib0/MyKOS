@@ -30,6 +30,7 @@ export const MIME = {
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
   ".wav": "audio/wav",
+  ".mp4": "video/mp4",
 };
 
 export const BASE_HEADERS = {

@@ -446,8 +446,13 @@ select:focus, textarea:focus { border-color: var(--accent); }
 
 .chat-panel { position: relative; display: flex; flex: 1 1 100%; height: 100vh; min-width: 0; min-height: 0; width: 100%; flex-direction: column; overflow: hidden; }
 .chat-panel.models-active > :not(#models-page):not(#permissions-page):not(#automations-page):not(#settings-page):not(#cortex-page):not(#swarm-page) { display: none !important; }
-.chat-panel.voice-call-active > :not(.chat-header):not(#voice-call-stage):not(#voice-call-compact-bar) { display: none !important; }
-.chat-panel.voice-call-active .session-actions { visibility: hidden; }
+/* En llamada con tarjeta flotante Muse, mantenemos visible el chat y el compositor debajo */
+.chat-panel.voice-call-active #models-page,
+.chat-panel.voice-call-active #permissions-page,
+.chat-panel.voice-call-active #automations-page,
+.chat-panel.voice-call-active #settings-page,
+.chat-panel.voice-call-active #cortex-page,
+.chat-panel.voice-call-active #swarm-page { display: none !important; }
 /* Minimized call: compact bar at top, chat visible again */
 .chat-panel.voice-call-minimized #voice-call-stage { display: none !important; }
 .chat-panel.voice-call-minimized .session-actions { visibility: visible; }
@@ -1159,12 +1164,195 @@ textarea::placeholder { color: #748293; }
 .voice-input-button.recording .voice-input-icon { color: var(--danger); animation: voice-pulse 1s ease-in-out infinite; }
 .voice-hangup-button { border: 1px solid var(--danger); border-radius: 7px; padding: 8px 10px; color: #ffb0b0; background: rgba(180, 57, 57, .18); font-size: 11px; }
 .voice-hangup-button:hover { background: rgba(180, 57, 57, .34); color: #fff; }
-.voice-call-stage { --call-tint: 90, 182, 216; position: absolute; inset: 90px 0 0; z-index: 10; align-items: center; justify-content: center; flex-direction: row; gap: clamp(20px, 4vw, 56px); padding: 24px 36px 30px; text-align: center; overflow: hidden; background: radial-gradient(ellipse at 50% 38%, rgba(var(--call-tint), .16), rgba(24, 35, 44, .985) 62%); transition: background .6s ease; }
-.voice-call-stage[data-mode="hearing"] { --call-tint: 236, 184, 112; }
-.voice-call-stage[data-mode="thinking"] { --call-tint: 176, 158, 255; }
-.voice-call-stage[data-mode="speaking"] { --call-tint: 122, 210, 236; }
-.voice-call-stage[data-mode="connecting"] { --call-tint: 126, 152, 170; }
-.chat-panel.voice-call-active #voice-call-stage:not([hidden]) { display: flex; }
+/* Tarjeta flotante arrastrable y redimensionable estilo Muse ("Avatar en directo" · Igorito) */
+.voice-call-stage.muse-call-bounds {
+  --call-tint: 90, 182, 216;
+  position: absolute;
+  inset: 64px 0 0;
+  z-index: 40;
+  pointer-events: none;
+  background: transparent;
+  padding: 0;
+  overflow: hidden;
+  display: none;
+}
+.chat-panel.voice-call-active #voice-call-stage:not([hidden]) { display: block; }
+.muse-call-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 188px;
+  height: 322px;
+  border-radius: 32px;
+  overflow: hidden;
+  pointer-events: auto;
+  background: #050810;
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.26),
+    0 20px 50px rgba(0, 0, 0, 0.58),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: box-shadow 0.22s ease;
+  outline: none;
+}
+.muse-call-card:active,
+.muse-call-card.dragging { cursor: grabbing; }
+.muse-call-card:focus-visible {
+  box-shadow: 0 0 0 2px rgba(0, 229, 255, 0.72), 0 20px 50px rgba(0, 0, 0, 0.62);
+}
+.voice-call-stage[data-mode="speaking"] .muse-call-card {
+  box-shadow: 0 0 0 1.5px rgba(0, 229, 255, 0.78), 0 18px 46px rgba(0, 229, 255, 0.2), 0 20px 50px rgba(0, 0, 0, 0.56);
+}
+.voice-call-stage[data-mode="hearing"] .muse-call-card {
+  box-shadow: 0 0 0 1.5px rgba(236, 184, 112, 0.8), 0 18px 46px rgba(236, 184, 112, 0.18), 0 20px 50px rgba(0, 0, 0, 0.56);
+}
+.voice-call-stage[data-mode="thinking"] .muse-call-card {
+  box-shadow: 0 0 0 1.5px rgba(176, 158, 255, 0.78), 0 18px 46px rgba(176, 158, 255, 0.2), 0 20px 50px rgba(0, 0, 0, 0.56);
+}
+.muse-call-media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.muse-call-media .mykos-avatar-slot,
+.muse-call-media .mykos-avatar-media {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: 32px !important;
+  box-shadow: none !important;
+}
+.muse-call-top-badge {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(15, 19, 28, 0.55);
+  backdrop-filter: saturate(160%) blur(16px);
+  -webkit-backdrop-filter: saturate(160%) blur(16px);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+}
+.muse-call-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 8px #10b981;
+}
+.voice-call-stage[data-mode="speaking"] .muse-call-dot { background: #00e5ff; box-shadow: 0 0 9px #00e5ff; }
+.voice-call-stage[data-mode="hearing"] .muse-call-dot { background: #ecb870; box-shadow: 0 0 9px #ecb870; }
+.voice-call-stage[data-mode="thinking"] .muse-call-dot { background: #b09eff; box-shadow: 0 0 9px #b09eff; }
+.muse-call-top-badge .voice-call-timer {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+.muse-call-bottom {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 12px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  pointer-events: none;
+}
+.muse-call-status {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.94);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
+  background: rgba(12, 16, 26, 0.48);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  padding: 2px 10px;
+  border-radius: 999px;
+  line-height: 1.4;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.muse-call-pill {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 9999px;
+  background: rgba(40, 41, 43, 0.78);
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 12px 40px rgba(0, 0, 0, 0.45),
+    0 1px 2px rgba(0, 0, 0, 0.28);
+}
+.muse-call-pill-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: #f3f6ff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.15s ease, color 0.15s ease;
+}
+.muse-call-pill-btn:hover { background: rgba(255, 255, 255, 0.14); }
+.muse-call-pill-btn:active { transform: scale(0.93); filter: brightness(0.95); }
+.muse-call-pill-btn.muted { background: rgba(236, 184, 112, 0.22); color: #ecb870; }
+.muse-call-pill-btn.end-call { color: #e7354a; }
+.muse-call-pill-btn.end-call:hover { background: rgba(231, 53, 74, 0.2); }
+.muse-call-resize-handle {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 28px;
+  height: 28px;
+  z-index: 15;
+  cursor: nesw-resize;
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  padding: 6px;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+.muse-call-card:hover .muse-call-resize-handle,
+.muse-call-card.resizing .muse-call-resize-handle { opacity: 0.85; }
+.muse-call-resize-arc {
+  width: 12px;
+  height: 12px;
+  border-left: 2.5px solid rgba(255, 255, 255, 0.85);
+  border-bottom: 2.5px solid rgba(255, 255, 255, 0.85);
+  border-bottom-left-radius: 8px;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65));
+}
 .voice-call-meta { display: flex; align-items: center; gap: 12px; }
 .voice-call-timer { padding: 3px 10px; border: 1px solid rgba(var(--call-tint), .4); border-radius: 999px; color: var(--text-strong); background: rgba(var(--call-tint), .1); font-size: 12px; font-variant-numeric: tabular-nums; letter-spacing: .04em; }
 .voice-call-canvas { width: min(340px, 62vw, 44vh); height: auto; aspect-ratio: 1; }

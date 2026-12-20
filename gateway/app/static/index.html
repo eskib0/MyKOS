@@ -7,7 +7,7 @@
   <link rel="manifest" href="/static/manifest.json">
   <title>MyKOS · MyKOS</title>
   <link rel="icon" type="image/jpeg" href="/static/logo-mykos.jpg?v=20260924-1">
-  <link rel="stylesheet" href="/static/styles.css?v=20261114-swarm-2">
+  <link rel="stylesheet" href="/static/styles.css?v=20261220-muse-igorito">
 </head>
 <body>
   <div class="app-shell">
@@ -502,24 +502,33 @@
 
       <section id="approvals-panel" class="approvals-panel" aria-live="polite" hidden></section>
 
-      <section id="voice-call-stage" class="voice-call-stage" hidden>
-        <div class="voice-call-main" aria-live="polite">
-        <div class="voice-call-meta">
-          <span class="eyebrow">Llamada con MyKOS</span>
-          <span class="voice-call-timer" id="voice-call-timer" role="timer" aria-label="Duración de la llamada">00:00</span>
-          
-          <button id="voice-minimize-button" class="voice-transcript-toggle" type="button" title="Minimizar la llamada y volver al chat">Minimizar</button>
+      <section id="voice-call-stage" class="voice-call-stage muse-call-bounds" hidden>
+        <div id="muse-call-card" class="muse-call-card" role="region" aria-label="Avatar en directo" tabindex="0" title="Arrastra para mover o usa las flechas del teclado">
+          <div id="muse-call-media" class="muse-call-media"></div>
+          <div class="muse-call-top-badge">
+            <span class="muse-call-dot" aria-hidden="true"></span>
+            <span class="voice-call-timer" id="voice-call-timer" role="timer" aria-label="Duración de la llamada">00:00</span>
+          </div>
+          <div class="muse-call-bottom">
+            <div class="muse-call-status" id="voice-call-status" role="status" aria-live="polite">Conectando…</div>
+            <div class="muse-call-pill" role="group" aria-label="Acciones de llamada">
+              <button id="voice-mute-speaker-button" class="muse-call-pill-btn" type="button" title="Silenciar / activar audio de la llamada" aria-pressed="false">
+                <svg id="voice-mute-speaker-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+              </button>
+              <button id="voice-minimize-button" class="muse-call-pill-btn" type="button" title="Minimizar la llamada y ocultar la tarjeta">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+              <button id="voice-stage-hangup-button" class="muse-call-pill-btn end-call" type="button" aria-label="Colgar la llamada" title="Colgar la llamada">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+          </div>
+          <div id="muse-call-resize-handle" class="muse-call-resize-handle" title="Arrastra para redimensionar">
+            <div class="muse-call-resize-arc"></div>
+          </div>
+          <canvas id="voice-call-canvas" class="voice-call-canvas" width="340" height="340" aria-hidden="true" hidden></canvas>
+          <p id="voice-call-detail" hidden>Preparando el micrófono.</p>
         </div>
-        <canvas id="voice-call-canvas" class="voice-call-canvas" width="340" height="340" aria-hidden="true"></canvas>
-        <h2 id="voice-call-status">Conectando…</h2>
-        <p id="voice-call-detail">Preparando el micrófono.</p>
-        <p class="voice-call-hint">Habla con normalidad. MyKOS enviará tu turno al detectar que has terminado. Si vuelve a hablar mientras responde, le interrumpes.</p>
-        <button id="voice-stage-hangup-button" class="voice-stage-hangup-button" type="button" aria-label="Colgar la llamada">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.71.28-.28 0-.53-.11-.71-.29L.29 13.08c-.18-.17-.29-.42-.29-.7 0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.7l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28-.79-.73-1.68-1.36-2.66-1.85-.33-.16-.56-.5-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/></svg>
-          <span>Colgar</span>
-        </button>
-        </div>
-        
       </section>
 
       <div id="voice-call-compact-bar" role="status" aria-label="Llamada en curso">
@@ -1510,7 +1519,8 @@
   </div>
   <script src="/static/call-visual.js?v=20260927-1"></script>
   <script src="/static/call-transcript.js?v=20260927-1"></script>
-  <script src="/static/app.js?v=20261209-ui-polish-1"></script>
+  <script src="/static/muse-avatar.js?v=20261220-1"></script>
+  <script src="/static/app.js?v=20261220-muse-igorito"></script>
 </body>
 </html>
 

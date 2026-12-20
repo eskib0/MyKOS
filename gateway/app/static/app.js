@@ -2525,9 +2525,11 @@ function setVoiceButton(mode, detail = "") {
   if (elements.voiceCallStage) {
     elements.voiceCallStage.classList.toggle("listening", mode === "hearing");
     elements.voiceCallStage.classList.toggle("speaking", mode === "speaking");
-    if (!state.callVisual) elements.voiceCallStage.dataset.mode = state.callVisualMode; updateVoiceCompactBar(state.callVisualMode);
+    elements.voiceCallStage.dataset.mode = state.callVisualMode;
+    updateVoiceCompactBar(state.callVisualMode);
+    syncMuseCallAvatarMode(state.callVisualMode);
     if (state.localVoiceCall) {
-      elements.voiceCallStatus.textContent = mode === "connecting" ? "Conectando…" : mode === "hearing" ? "Te escucho" : mode === "thinking" ? "Pensando…" : mode === "speaking" ? "MyKOS está hablando" : "En llamada";
+      elements.voiceCallStatus.textContent = mode === "connecting" ? "Conectando…" : mode === "hearing" ? "Te escucho" : mode === "thinking" ? "Trabajando…" : mode === "speaking" ? "Explicando" : "En llamada";
       elements.voiceCallDetail.textContent = detail || (mode === "hearing" ? "Habla; al guardar silencio enviaré el turno automáticamente." : mode === "speaking" ? "Puedes interrumpirle hablando." : "El micrófono sigue abierto.");
     }
   }
@@ -5938,9 +5940,195 @@ function onCallVisualMode(mode) {
   const stage = elements.voiceCallStage;
   if (!stage) return;
   stage.dataset.mode = mode;
+  syncMuseCallAvatarMode(mode);
   if ((!state.realtimeVoiceActive && !state.geminiLiveActive) || !CALL_MODE_TEXT[mode]) return;
   elements.voiceCallStatus.textContent = CALL_MODE_TEXT[mode][0];
   elements.voiceCallDetail.textContent = CALL_MODE_TEXT[mode][1];
+}
+
+// --- Ventana flotante estilo Muse con avatar Igorito (4 estados · 0 MB VRAM) ---
+let _museCallAvatar = null;
+let _museCallWaking = false;
+let _museCallSpeakerMuted = false;
+let _museCallWired = false;
+let _museCallAudioRaf = 0;
+let _museCallLayout = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem("mykos_muse_call_layout") || "null");
+    if (saved && typeof saved.w === "number") return saved;
+  } catch {}
+  return { x: null, y: 24, w: 188 };
+})();
+
+function _saveMuseCallLayout() {
+  try { localStorage.setItem("mykos_muse_call_layout", JSON.stringify(_museCallLayout)); } catch {}
+}
+
+function _layoutMuseCallCard() {
+  const bounds = elements.voiceCallStage;
+  const card = document.getElementById("muse-call-card");
+  if (!bounds || !card) return;
+  const rect = bounds.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const minW = 144;
+  const maxW = Math.min(310, Math.max(minW, rect.width - 24));
+  _museCallLayout.w = Math.max(minW, Math.min(maxW, _museCallLayout.w || 188));
+  const h = Math.round(_museCallLayout.w * 12 / 7);
+  const maxX = Math.max(10, rect.width - _museCallLayout.w - 16);
+  const maxY = Math.max(10, rect.height - h - 96);
+  if (_museCallLayout.x === null || typeof _museCallLayout.x !== "number") {
+    _museCallLayout.x = maxX;
+  }
+  _museCallLayout.x = Math.max(10, Math.min(maxX, _museCallLayout.x));
+  _museCallLayout.y = Math.max(10, Math.min(maxY, _museCallLayout.y));
+  card.style.width = `${_museCallLayout.w}px`;
+  card.style.height = `${h}px`;
+  card.style.transform = `translate3d(${Math.round(_museCallLayout.x)}px, ${Math.round(_museCallLayout.y)}px, 0)`;
+}
+
+function _wireMuseCallCardInteractions() {
+  if (_museCallWired) return;
+  const card = document.getElementById("muse-call-card");
+  const handle = document.getElementById("muse-call-resize-handle");
+  const muteBtn = document.getElementById("voice-mute-speaker-button");
+  const muteIcon = document.getElementById("voice-mute-speaker-icon");
+  if (!card) return;
+  _museCallWired = true;
+
+  let drag = null;
+  card.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button") || e.target.closest("#muse-call-resize-handle")) return;
+    card.setPointerCapture(e.pointerId);
+    card.classList.add("dragging");
+    drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: _museCallLayout.x || 0, oy: _museCallLayout.y || 0 };
+  });
+  card.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    _museCallLayout.x = drag.ox + (e.clientX - drag.sx);
+    _museCallLayout.y = drag.oy + (e.clientY - drag.sy);
+    _layoutMuseCallCard();
+  });
+  const endDrag = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag = null;
+    card.classList.remove("dragging");
+    _saveMuseCallLayout();
+  };
+  card.addEventListener("pointerup", endDrag);
+  card.addEventListener("pointercancel", endDrag);
+  card.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 32 : 16;
+    if (e.key === "ArrowLeft") _museCallLayout.x -= step;
+    else if (e.key === "ArrowRight") _museCallLayout.x += step;
+    else if (e.key === "ArrowUp") _museCallLayout.y -= step;
+    else if (e.key === "ArrowDown") _museCallLayout.y += step;
+    else return;
+    e.preventDefault();
+    _layoutMuseCallCard();
+    _saveMuseCallLayout();
+  });
+
+  if (handle) {
+    let rs = null;
+    handle.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      handle.setPointerCapture(e.pointerId);
+      card.classList.add("resizing");
+      rs = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ow: _museCallLayout.w, ox: _museCallLayout.x || 0 };
+    });
+    handle.addEventListener("pointermove", (e) => {
+      if (!rs || e.pointerId !== rs.id) return;
+      const dx = rs.sx - e.clientX;
+      const dy = (e.clientY - rs.sy) * (7 / 12);
+      const delta = Math.abs(dx) >= Math.abs(dy) ? dx : dy;
+      const nextW = Math.max(144, Math.min(310, Math.round(rs.ow + delta)));
+      _museCallLayout.w = nextW;
+      _museCallLayout.x = rs.ox - (nextW - rs.ow);
+      _layoutMuseCallCard();
+    });
+    const endRs = (e) => {
+      if (!rs || e.pointerId !== rs.id) return;
+      rs = null;
+      card.classList.remove("resizing");
+      _saveMuseCallLayout();
+    };
+    handle.addEventListener("pointerup", endRs);
+    handle.addEventListener("pointercancel", endRs);
+  }
+
+  if (muteBtn && muteIcon) {
+    muteBtn.addEventListener("click", () => {
+      _museCallSpeakerMuted = !_museCallSpeakerMuted;
+      if (state.localVoiceAudio) state.localVoiceAudio.muted = _museCallSpeakerMuted;
+      muteBtn.classList.toggle("muted", _museCallSpeakerMuted);
+      muteBtn.setAttribute("aria-pressed", String(_museCallSpeakerMuted));
+      muteIcon.innerHTML = _museCallSpeakerMuted
+        ? '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>'
+        : '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>';
+    });
+  }
+
+  window.addEventListener("resize", () => {
+    if (elements.voiceCallStage && !elements.voiceCallStage.hidden) _layoutMuseCallCard();
+  });
+}
+
+function _stopMuseCallAudioLoop() {
+  if (_museCallAudioRaf) {
+    cancelAnimationFrame(_museCallAudioRaf);
+    _museCallAudioRaf = 0;
+  }
+}
+
+function _startMuseCallAudioLoop() {
+  _stopMuseCallAudioLoop();
+  let lastCloudMode = "listening";
+  let silenceSince = 0;
+  const buf = new Uint8Array(1024);
+  const tick = (now) => {
+    if (!_museCallAvatar) { _museCallAudioRaf = 0; return; }
+    const remote = state.callRemoteAnalyser;
+    if (remote && (state.realtimeVoiceActive || state.geminiLiveActive)) {
+      remote.getByteTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) {
+        const v = (buf[i] - 128) / 128;
+        sum += v * v;
+      }
+      const rms = Math.sqrt(sum / buf.length);
+      if (rms > 0.018) {
+        silenceSince = 0;
+        if (lastCloudMode !== "speaking") {
+          lastCloudMode = "speaking";
+          onCallVisualMode("speaking");
+        }
+        _museCallAvatar.setSpeechEnergy(Math.min(1, rms * 5.5), true);
+      } else {
+        if (!silenceSince) silenceSince = now;
+        if (lastCloudMode === "speaking" && now - silenceSince > 450) {
+          lastCloudMode = "listening";
+          onCallVisualMode("listening");
+        } else if (lastCloudMode === "speaking") {
+          _museCallAvatar.setSpeechEnergy(0, false);
+        }
+      }
+    }
+    _museCallAudioRaf = requestAnimationFrame(tick);
+  };
+  _museCallAudioRaf = requestAnimationFrame(tick);
+}
+
+function syncMuseCallAvatarMode(mode) {
+  if (!_museCallAvatar) return;
+  if (mode === "speaking") {
+    _museCallWaking = false;
+    _museCallAvatar.setState("speaking");
+  } else if (mode === "thinking") {
+    _museCallWaking = false;
+    _museCallAvatar.setState("thinking");
+  } else if (!_museCallWaking) {
+    _museCallAvatar.setState("idle");
+  }
 }
 
 function setCallTranscriptVisible(visible, { remember = true } = {}) {
@@ -5970,22 +6158,52 @@ function startCallVisual() {
     paint();
     state.callTimerId = setInterval(paint, 1000);
   }
-  if (!state.callVisual && elements.voiceCallCanvas && window.MyKOSCallVisual) {
-    state.callVisual = window.MyKOSCallVisual.mount(elements.voiceCallCanvas, {
-      getMode: () => state.callVisualMode,
-      getMicAnalyser: () => state.callMicAnalyser || state.localVoiceAnalyser,
-      getVoiceAnalyser: () => state.callRemoteAnalyser,
-      deriveMode: () => state.realtimeVoiceActive || state.geminiLiveActive,
-      onMode: onCallVisualMode,
+  _wireMuseCallCardInteractions();
+  const mediaMount = document.getElementById("muse-call-media");
+  if (!_museCallAvatar && mediaMount && window.MyKOSMuseAvatar) {
+    mediaMount.innerHTML = "";
+    _museCallAvatar = window.MyKOSMuseAvatar.mount(mediaMount, {
+      mode: "talk",
+      shape: "rounded",
+      size: "100%",
+      poster: "/static/igorito_poster.webp",
+      clips: {
+        idle: "/static/igorito_idle.mp4",
+        waking: "/static/igorito_waking.mp4",
+        working: "/static/igorito_working.mp4",
+        speaking: "/static/igorito_speaking.mp4",
+      },
+      onEvent: (ev) => {
+        if (ev && ev.type === "waking-ended") {
+          _museCallWaking = false;
+          syncMuseCallAvatarMode(state.callVisualMode);
+        }
+      },
     });
+    if (firstStart) {
+      _museCallWaking = true;
+      _museCallAvatar.setState("waking");
+    } else {
+      syncMuseCallAvatarMode(state.callVisualMode);
+    }
+  } else if (_museCallAvatar) {
+    _museCallAvatar.resume();
+    syncMuseCallAvatarMode(state.callVisualMode);
   }
-  state.callVisual?.start();
+  _startMuseCallAudioLoop();
+  requestAnimationFrame(_layoutMuseCallCard);
 }
 
 function stopCallVisual() {
+  _stopMuseCallAudioLoop();
   state.callTranscript?.finish();
   state.callVisual?.stop();
   state.callVisual = null;
+  if (_museCallAvatar) {
+    try { _museCallAvatar.destroy(); } catch {}
+    _museCallAvatar = null;
+  }
+  _museCallWaking = false;
   clearInterval(state.callTimerId);
   state.callTimerId = 0;
   state.callStartedAt = 0;

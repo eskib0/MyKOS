@@ -74,7 +74,18 @@ _WHISPER_PROCESS: subprocess.Popen[str] | None = None
 _WHISPER_LOCK = threading.Lock()
 
 TTS_CONFIG = ROOT / "config" / "tts.json"
-TTS_ENGINES = {"kokoro", "chatterbox", "omnivoice"}
+TTS_ENGINES = {"kokoro", "chatterbox", "omnivoice", "phonon"}
+PHONON_PYTHON = Path(
+    os.environ.get(
+        "MYKOS_PHONON_PYTHON",
+        str(Path.home() / ".local" / "share" / "mykos-bla" / ".venv" / "bin" / "python")
+        if (Path.home() / ".local" / "share" / "mykos-bla" / ".venv" / "bin" / "python").is_file()
+        else str(Path.home() / ".config" / "VoiceStudio" / "runtime" / "project" / ".venv" / "bin" / "python"),
+    )
+)
+PHONON_WORKER = ROOT / "phonon_worker.py"
+_PHONON_PROCESS: subprocess.Popen[str] | None = None
+_PHONON_LOCK = threading.Lock()
 OMNIVOICE_PYTHON = Path(
     os.environ.get(
         "MYKOS_OMNIVOICE_PYTHON",
@@ -124,8 +135,25 @@ def _tts_engine() -> str:
     return value if value in TTS_ENGINES else "kokoro"
 
 
+def _tts_default_voice() -> str:
+    value = os.environ.get("MYKOS_TTS_VOICE", "").strip()
+    if not value:
+        try:
+            value = str(json.loads(TTS_CONFIG.read_text(encoding="utf-8")).get("voice", "")).strip()
+        except (OSError, ValueError, AttributeError):
+            value = ""
+    return value or "Igor"
+
+
 def _text_to_speech_status() -> dict[str, Any]:
     engine = _tts_engine()
+    if engine == "phonon":
+        return {
+            "available": PHONON_PYTHON.is_file() and PHONON_WORKER.is_file(),
+            "engine": "Phonon-40M-ES local (CPU · 0 VRAM)" if PHONON_PYTHON.is_file() else None,
+            "executable": str(PHONON_PYTHON),
+            "voice": _tts_default_voice(),
+        }
     if engine == "omnivoice":
         return {
             "available": OMNIVOICE_PYTHON.is_file() and OMNIVOICE_WORKER.is_file() and VOICES_DIR.is_dir(),
@@ -496,13 +524,66 @@ def omnivoice_audio(text: str, voice: str = "alvaro") -> dict[str, Any]:
     return result
 
 
+def _phonon_process() -> subprocess.Popen[str]:
+    global _PHONON_PROCESS
+    if _PHONON_PROCESS is not None and _PHONON_PROCESS.poll() is None:
+        return _PHONON_PROCESS
+    if not PHONON_PYTHON.is_file() or not PHONON_WORKER.is_file():
+        raise MediaError("Phonon-40M-ES no está disponible en este equipo.")
+    env = dict(os.environ)
+    env.setdefault("PYTHONUNBUFFERED", "1")
+    _PHONON_PROCESS = subprocess.Popen(
+        [str(PHONON_PYTHON), str(PHONON_WORKER)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        encoding="utf-8",
+        bufsize=1,
+        env=env,
+    )
+    return _PHONON_PROCESS
+
+
+def phonon_audio(text: str, voice: str = "") -> dict[str, Any]:
+    value = _spoken_text(text)
+    if not value:
+        raise MediaError("El texto de voz está vacío.")
+    if len(value) > MAX_TTS_CHARS:
+        raise MediaError(f"El texto no puede superar {MAX_TTS_CHARS} caracteres.")
+    default_voice = _tts_default_voice()
+    with _PHONON_LOCK:
+        process = _phonon_process()
+        if process.stdin is None or process.stdout is None:
+            raise MediaError("El trabajador de Phonon-40M-ES no tiene sus canales disponibles.")
+        try:
+            process.stdin.write(
+                json.dumps({"text": value, "voice": voice or default_voice, "default_voice": default_voice}, ensure_ascii=False) + "\n"
+            )
+            process.stdin.flush()
+            line = process.stdout.readline()
+        except (OSError, UnicodeError) as error:
+            raise MediaError(f"Phonon-40M-ES no pudo comunicarse con su trabajador local: {error}") from error
+    if not line:
+        raise MediaError("El trabajador de Phonon-40M-ES se cerró inesperadamente.")
+    try:
+        result = json.loads(line)
+    except json.JSONDecodeError as error:
+        raise MediaError("Phonon-40M-ES devolvió una respuesta inválida.") from error
+    if not result.get("ok"):
+        raise MediaError(str(result.get("error") or "Phonon-40M-ES no pudo generar el audio."))
+    return result
+
+
 def kokoro_audio(text: str, voice: str = "em_alex") -> dict[str, Any]:
     """Genera voz local en español. Nombre histórico: despacha al motor activo.
 
-    Por defecto usa Kokoro; con MYKOS_TTS_ENGINE=omnivoice, chatterbox o config/tts.json
-    usa OmniVoice o Chatterbox. Sin API ni Gateway.
+    Por defecto usa Kokoro; con MYKOS_TTS_ENGINE=phonon, omnivoice, chatterbox o config/tts.json
+    usa Phonon-40M-ES, OmniVoice o Chatterbox. Sin API ni Gateway.
     """
     engine = _tts_engine()
+    if engine == "phonon":
+        return phonon_audio(text, voice)
     if engine == "omnivoice":
         return omnivoice_audio(text, voice)
     if engine == "chatterbox":
