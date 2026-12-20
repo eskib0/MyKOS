@@ -7543,7 +7543,16 @@ async function ensurePtyTerminalConnected() {
     _connectPtyStream();
   } catch (err) {
     _ptyConnected = false;
-    _ptyTerm.writeln(`\x1b[31mError conectando PTY: ${err?.message || err}\x1b[0m`);
+    const msg = String(err?.message || err || "");
+    if (msg.includes("desactivada por seguridad") || msg.includes("terminal_disabled")) {
+      _ptyTerm.writeln("\x1b[1;33m🔒 Terminal web desactivada por seguridad (modo por defecto).\x1b[0m");
+      _ptyTerm.writeln("");
+      _ptyTerm.writeln("Para habilitarla, arranca MyKOS con:");
+      _ptyTerm.writeln("  \x1b[1;36mMYKOS_ENABLE_WEB_TERMINAL=1 mykos start\x1b[0m");
+      _ptyTerm.writeln("o añade \x1b[36mterminal.enabled: true\x1b[0m en tu configuración.");
+    } else {
+      _ptyTerm.writeln(`\x1b[31mError conectando PTY: ${msg}\x1b[0m`);
+    }
   }
 }
 

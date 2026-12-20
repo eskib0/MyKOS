@@ -3253,6 +3253,16 @@ export default {
           return true;
         }
         if (req.method === "GET" && apiPath === "/api/pty/stream") {
+          const terminalEnabled = process.env.MYKOS_ENABLE_WEB_TERMINAL === "1" || cfg.terminal?.enabled === true;
+          if (!terminalEnabled) {
+            sendJson(res, 403, {
+              ok: false,
+              error: "terminal_disabled",
+              message: "La terminal web está desactivada por seguridad. Actívala con MYKOS_ENABLE_WEB_TERMINAL=1 y reinicia MyKOS.",
+            });
+            recordApiResult(403, { owner: "mykos-gateway" });
+            return true;
+          }
           const upstreamUrl = new URL(`${backend.config.url}/mykos-control/pty/stream`);
           const upstreamReq = http.request(
             {
@@ -3287,6 +3297,16 @@ export default {
           return true;
         }
         if (req.method === "POST" && ["/api/pty/start", "/api/pty/input", "/api/pty/resize", "/api/pty/restart", "/api/pty/stop"].includes(apiPath)) {
+          const terminalEnabled = process.env.MYKOS_ENABLE_WEB_TERMINAL === "1" || cfg.terminal?.enabled === true;
+          if (!terminalEnabled) {
+            sendJson(res, 403, {
+              ok: false,
+              error: "terminal_disabled",
+              message: "La terminal web está desactivada por seguridad. Actívala con MYKOS_ENABLE_WEB_TERMINAL=1 y reinicia MyKOS.",
+            });
+            recordApiResult(403, { owner: "mykos-gateway" });
+            return true;
+          }
           const op = apiPath.slice("/api/pty/".length);
           const raw = await readBody(req, 64 * 1024);
           let payload = {};
