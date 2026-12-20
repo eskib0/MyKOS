@@ -75,17 +75,43 @@ _WHISPER_LOCK = threading.Lock()
 
 TTS_CONFIG = ROOT / "config" / "tts.json"
 TTS_ENGINES = {"kokoro", "chatterbox", "omnivoice", "phonon"}
+def _python_has_ptts(py_bin: Path) -> bool:
+    if not py_bin.is_file():
+        return False
+    # Fast filesystem check for installed ptts package in standard venv / embedded runtime layouts
+    parents = [py_bin.parent.parent, py_bin.parent]
+    for base in parents:
+        if (base / "Lib" / "site-packages" / "ptts").exists():
+            return True
+        lib_dir = base / "lib"
+        if lib_dir.is_dir():
+            for sp in lib_dir.glob("python*/site-packages/ptts"):
+                if sp.exists():
+                    return True
+    return False
+
+
 def _resolve_phonon_python() -> Path:
     env_py = os.environ.get("MYKOS_PHONON_PYTHON", "").strip()
     if env_py:
         return Path(env_py).expanduser()
     local_app_data = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+    mykos_root = ROOT.parent.parent
     candidates = [
+        Path(sys.executable) if sys.executable else Path("/usr/bin/python3"),
+        Path.home() / ".mykos" / "venv" / "bin" / "python",
+        Path.home() / ".mykos" / "venv" / "Scripts" / "python.exe",
+        Path("/opt/mykos/runtime/venv/bin/python"),
+        mykos_root / "runtime" / "python" / "python.exe",
+        mykos_root / "runtime" / "venv" / "bin" / "python",
         Path.home() / ".local" / "share" / "mykos-bla" / ".venv" / "bin" / "python",
         local_app_data / "MyKOS-Bla" / ".venv" / "Scripts" / "python.exe",
         local_app_data / "Programs" / "MyKOS-Bla" / ".venv" / "Scripts" / "python.exe",
         Path.home() / ".config" / "VoiceStudio" / "runtime" / "project" / ".venv" / "bin" / "python",
     ]
+    for cand in candidates:
+        if _python_has_ptts(cand):
+            return cand
     for cand in candidates:
         if cand.is_file():
             return cand

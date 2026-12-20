@@ -9,7 +9,7 @@ MYKOS_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 DIST_DIR="$MYKOS_ROOT/dist"
 
 # 1. Obtener versión desde version.json
-VERSION="$(python3 -c 'import json; print(json.load(open("'"$MYKOS_ROOT"'/version.json"))["version"])' 2>/dev/null || echo "1.0.0")"
+VERSION="$(python3 -c 'import json; print(json.load(open("'"$MYKOS_ROOT"'/version.json"))["version"])' 2>/dev/null || echo "3.0.0")"
 ARCH="amd64"
 PKG_NAME="mykos_${VERSION}_${ARCH}"
 STAGE_DIR="$DIST_DIR/staging/$PKG_NAME"
@@ -36,12 +36,13 @@ Priority: optional
 Architecture: ${ARCH}
 Maintainer: Ruben <eskib0@github.com>
 Depends: python3 (>= 3.10), python3-pip, python3-venv, curl, bash, ca-certificates, xz-utils
-Recommends: nodejs
+Recommends: nodejs, ffmpeg, librubberband2, chromium
 Homepage: https://github.com/eskib0/MyKOS
-Description: MyKOS Ecosystem - Multi-Model Local AI Assistant & Gateway
- MyKOS es un asistente de IA local soberano, ligero y multimodal.
- Incluye Gateway en Node.js, backend supervisado en Python, bucle de
- herramientas, motor de voz y compatibilidad con Ollama, Strata y llama.cpp.
+Description: MyKOS Ecosystem v3.0 - Multi-Model Local AI Platform, Super Panel & Voice Gateway
+ MyKOS es una plataforma soberana de IA multimodelo, voz 100% local y Super Panel.
+ Incluye Gateway en Node.js, backend supervisado en Python, Super Panel con vista
+ previa de ficheros, terminal PTY real y navegador CDP, llamadas de voz locales con
+ Phonon-40M-ES (voz Igor a 0 MB VRAM) e Igorito, MyKOS Swarm, Cortex y REA.
 EOF
 
 # 4. Generar scripts del mantenedor (postinst, prerm, postrm)
@@ -94,6 +95,7 @@ fi
 
 # Detener cualquier instancia previa en memoria para que el próximo arranque cargue la versión nueva
 pkill -f "mykos-gateway\.mjs" >/dev/null 2>&1 || true
+pkill -f "phonon_worker\.py" >/dev/null 2>&1 || true
 
 echo "============================================================"
 echo "  ¡MyKOS instalado con éxito!"
