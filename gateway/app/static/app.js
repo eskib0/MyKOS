@@ -1438,7 +1438,7 @@ async function checkSystemUpdates(force = false) {
         elements.headerUpdatePill.hidden = false;
         elements.headerUpdatePill.classList.remove("has-update");
         elements.headerUpdatePill.classList.add("up-to-date");
-        const curVer = data.current_version ? `v${data.current_version.replace(/^v/, "")}` : "v2.2.0";
+        const curVer = data.current_version ? `v${data.current_version.replace(/^v/, "")}` : "v2.8.0";
         elements.headerUpdatePill.title = `MyKOS ${curVer} · En línea (haz clic para abrir Gestión local)`;
         if (elements.headerUpdateLabel) {
           elements.headerUpdateLabel.textContent = curVer;
@@ -6898,112 +6898,6 @@ window.addEventListener("pagehide", () => {
   try { savedTranscriptPreference = localStorage.getItem("mykos-call-transcript") || "on"; } catch { /* sin almacenamiento */ }
   setCallTranscriptVisible(savedTranscriptPreference !== "off", { remember: false });
 }
-let terminalCwd = "~";
-const terminalHistory = [];
-let terminalHistoryIndex = -1;
-
-function shortenPath(p) {
-  if (!p) return "~";
-  return p;
-}
-
-function updateTerminalCwdBadge(newCwd) {
-  terminalCwd = newCwd || terminalCwd;
-  if (elements.terminalCwdBadge) {
-    elements.terminalCwdBadge.textContent = `${shortenPath(terminalCwd)} $`;
-    elements.terminalCwdBadge.title = terminalCwd;
-  }
-}
-
-function appendTerminalBlock(command, output, exitCode, isRunning = false) {
-  if (!elements.terminalScreen) return null;
-  const block = document.createElement("div");
-  block.className = "term-block";
-
-  const line = document.createElement("div");
-  line.className = "term-line";
-
-  const promptSpan = document.createElement("span");
-  promptSpan.className = "term-prompt";
-  promptSpan.textContent = `mykos:${shortenPath(terminalCwd)}$ `;
-
-  const cmdSpan = document.createElement("span");
-  cmdSpan.className = "term-cmd";
-  cmdSpan.textContent = command;
-
-  line.appendChild(promptSpan);
-  line.appendChild(cmdSpan);
-  block.appendChild(line);
-
-  if (isRunning) {
-    const loading = document.createElement("div");
-    loading.className = "term-loading";
-    loading.textContent = "Ejecutando…";
-    block.appendChild(loading);
-  } else if (output) {
-    const outPre = document.createElement("pre");
-    outPre.className = `term-out ${exitCode !== 0 ? "term-err" : ""}`;
-    outPre.textContent = output;
-    block.appendChild(outPre);
-  }
-
-  elements.terminalScreen.appendChild(block);
-  elements.terminalScreen.scrollTop = elements.terminalScreen.scrollHeight;
-  return block;
-}
-
-async function runTerminalCommand(command) {
-  const clean = String(command || "").trim();
-  if (!clean) return;
-
-  if (clean === "clear") {
-    if (elements.terminalScreen) {
-      elements.terminalScreen.innerHTML = "";
-    }
-    return;
-  }
-
-  terminalHistory.push(clean);
-  terminalHistoryIndex = terminalHistory.length;
-
-  const block = appendTerminalBlock(clean, "", 0, true);
-
-  try {
-    const res = await fetch("/terminal", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command: clean, cwd: terminalCwd })
-    });
-    const data = await res.json();
-    if (block) {
-      const loading = block.querySelector(".term-loading");
-      if (loading) loading.remove();
-
-      if (data.output) {
-        const outPre = document.createElement("pre");
-        outPre.className = `term-out ${data.exitCode !== 0 ? "term-err" : ""}`;
-        outPre.textContent = data.output;
-        block.appendChild(outPre);
-      }
-    }
-    if (data.cwd) {
-      updateTerminalCwdBadge(data.cwd);
-    }
-  } catch (err) {
-    if (block) {
-      const loading = block.querySelector(".term-loading");
-      if (loading) loading.remove();
-      const outPre = document.createElement("pre");
-      outPre.className = "term-out term-err";
-      outPre.textContent = "Error al ejecutar: " + (err.message || String(err));
-      block.appendChild(outPre);
-    }
-  } finally {
-    if (elements.terminalScreen) {
-      elements.terminalScreen.scrollTop = elements.terminalScreen.scrollHeight;
-    }
-  }
-}
 
 // --- Super Panel lateral derecho estilo Antigravity (barra única de pestañas cerrables) ---
 const spState = {
@@ -7573,17 +7467,6 @@ document.getElementById("terminal-restart-btn")?.addEventListener("click", async
   } catch {}
 });
 
-for (const chip of document.querySelectorAll(".pty-chip")) {
-  chip.addEventListener("click", async () => {
-    await ensurePtyTerminalConnected();
-    const cmd = chip.dataset.cmd || "";
-    if (cmd) {
-      _sendPtyInput(cmd + "\n");
-      _ptyTerm?.focus();
-    }
-  });
-}
-
 // --- Pestaña Navegador real Chromium (CDP interactivo) ---
 let _spBrowserViewport = { w: 1024, h: 768 };
 let _spBrowserBusy = false;
@@ -7759,11 +7642,14 @@ document.getElementById("sp-btn-download")?.addEventListener("click", () => {
   a.download = entry.data.name || "archivo";
   if (entry.data.data_url) {
     a.href = entry.data.data_url;
+    a.click();
   } else {
     const blob = new Blob([entry.data.content || ""], { type: entry.data.mime || "text/plain;charset=utf-8" });
-    a.href = URL.createObjectURL(blob);
+    const objUrl = URL.createObjectURL(blob);
+    a.href = objUrl;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 1000);
   }
-  a.click();
 });
 document.getElementById("sp-btn-reload")?.addEventListener("click", () => {
   if (spState.activeFilePath) void openFileInSuperPanel(spState.activeFilePath, { forceReload: true });
@@ -7826,51 +7712,6 @@ setSuperPanelTab(spState.activeTab);
 
 elements.rightSidebarToggle?.addEventListener("click", toggleRightSidebar);
 elements.rightSidebarClose?.addEventListener("click", closeRightSidebar);
-
-elements.terminalForm?.addEventListener("submit", (e) => {
-  e.preventDefault();
-  const cmd = elements.terminalInput?.value || "";
-  if (!cmd.trim()) return;
-  elements.terminalInput.value = "";
-  void runTerminalCommand(cmd);
-});
-
-elements.terminalInput?.addEventListener("keydown", (e) => {
-  if (e.key === "ArrowUp") {
-    e.preventDefault();
-    if (terminalHistory.length === 0) return;
-    if (terminalHistoryIndex > 0) {
-      terminalHistoryIndex--;
-      elements.terminalInput.value = terminalHistory[terminalHistoryIndex] || "";
-    }
-  } else if (e.key === "ArrowDown") {
-    e.preventDefault();
-    if (terminalHistoryIndex < terminalHistory.length - 1) {
-      terminalHistoryIndex++;
-      elements.terminalInput.value = terminalHistory[terminalHistoryIndex] || "";
-    } else {
-      terminalHistoryIndex = terminalHistory.length;
-      elements.terminalInput.value = "";
-    }
-  }
-});
-
-document.querySelectorAll(".term-chip").forEach((chip) => {
-  chip.addEventListener("click", () => {
-    const cmd = chip.dataset.cmd;
-    if (cmd) {
-      void runTerminalCommand(cmd);
-      elements.terminalInput?.focus();
-    }
-  });
-});
-
-elements.terminalClearBtn?.addEventListener("click", () => {
-  if (elements.terminalScreen) {
-    elements.terminalScreen.innerHTML = "";
-  }
-  elements.terminalInput?.focus();
-});
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {

@@ -36,6 +36,40 @@ BROWSER_TIMEOUT_SECONDS = 20
 BROWSER_USER_AGENT = "MyKOS/1.0 (isolated browser)"
 
 
+_PROTECTED_LOCAL_PORTS = {3210, 3211, 8796, 8797, 8798}
+
+
+def _is_loopback_host(host: str) -> bool:
+    h = (host or "").rstrip(".").lower().strip("[]")
+    return h in {"localhost", "127.0.0.1", "::1"}
+
+
+def _validate_panel_url(value: Any, allowed_local_origin: str = "", cdp_port: int = 0) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise BrowserError("Debes indicar una URL http o https.")
+    url = value.strip()
+    if len(url) > 2_000:
+        raise BrowserError("La URL es demasiado larga.")
+    parsed = urlparse(url)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"} or not parsed.hostname:
+        raise BrowserError("Solo se permiten URLs http o https.")
+    if parsed.username or parsed.password:
+        raise BrowserError("No se permiten URLs con credenciales incorporadas.")
+    try:
+        port = parsed.port or (443 if scheme == "https" else 80)
+    except ValueError as error:
+        raise BrowserError("Puerto no válido en la URL.") from error
+    if _is_loopback_host(parsed.hostname):
+        if port in _PROTECTED_LOCAL_PORTS or (cdp_port and port == cdp_port):
+            raise BrowserError("Acceso bloqueado a puertos internos de control de MyKOS.")
+        origin = f"{scheme}://{parsed.hostname.lower()}:{port}"
+        if allowed_local_origin and origin == allowed_local_origin:
+            return parsed.geturl()
+        raise BrowserError("Redirección o subrecurso local bloqueado por seguridad.")
+    return _validate_public_url(url)
+
+
 def _validate_public_url(value: Any) -> str:
     if not isinstance(value, str) or not value.strip():
         raise BrowserError("Debes indicar una URL pública http o https.")
@@ -248,6 +282,13 @@ class _WebSocket:
         try:
             parsed = urlparse(request_url)
             if parsed.scheme.lower() in {"data", "blob"}:
+                allowed = True
+            elif getattr(self, "panel_mode", False):
+                _validate_panel_url(
+                    request_url,
+                    allowed_local_origin=getattr(self, "allowed_local_origin", ""),
+                    cdp_port=getattr(self, "cdp_port", 0),
+                )
                 allowed = True
             else:
                 _validate_public_url(request_url)
@@ -574,16 +615,60 @@ class _BrowserController:
         if not clean:
             raise BrowserError("Indica una URL.")
         parsed = urlparse(clean)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        scheme = parsed.scheme.lower()
+        if scheme not in {"http", "https"} or not parsed.hostname:
             raise BrowserError("La URL debe empezar por http:// o https://.")
+        try:
+            port = parsed.port or (443 if scheme == "https" else 80)
+        except ValueError as error:
+            raise BrowserError("Puerto no válido en la URL.") from error
+        explicit_local_origin = (
+            f"{scheme}://{parsed.hostname.lower()}:{port}"
+            if _is_loopback_host(parsed.hostname)
+            else ""
+        )
         with self.lock:
             self._ensure()
+            validated = _validate_panel_url(clean, allowed_local_origin=explicit_local_origin, cdp_port=self.port)
             if self.ws is None:
                 ws = self._page_socket()
+                ws.panel_mode = True
+                ws.cdp_port = self.port
                 self.ws = ws
                 ws.call("Page.enable")
                 ws.call("Runtime.enable")
+                ws.call("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True})
+                ws.call("Fetch.enable", {"patterns": [{"urlPattern": "*", "requestStage": "Request"}]})
+                ws.call("Page.addScriptToEvaluateOnNewDocument", {
+                    "source": """
+(() => {
+  const OriginalWS = window.WebSocket;
+  if (!OriginalWS) return;
+  function isRestricted(u) {
+    try {
+      const p = new URL(u);
+      const h = p.hostname.toLowerCase();
+      if (p.origin === window.location.origin) return false;
+      if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+      if (/^(127\\.|10\\.|192\\.168\\.|172\\.(1[6-9]|2\\d|3[01])\\.|169\\.254\\.|0\\.)/.test(h)) return true;
+      if (h === '::1' || h === '[::1]' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) return true;
+      return false;
+    } catch { return true; }
+  }
+  window.WebSocket = function(url, protocols) {
+    if (isRestricted(url)) {
+      throw new DOMException("BlockedByClient: Access to internal network is restricted", "SecurityError");
+    }
+    return new OriginalWS(url, protocols);
+  };
+  window.WebSocket.prototype = OriginalWS.prototype;
+})();
+"""
+                })
             ws = self.ws
+            ws.panel_mode = True
+            ws.cdp_port = self.port
+            ws.allowed_local_origin = explicit_local_origin
             self._panel_size = None
             w = max(360, min(1600, int(width or 1024)))
             h = max(320, min(1200, int(height or 768)))
@@ -594,7 +679,7 @@ class _BrowserController:
                 self._panel_size = (w, h)
             except Exception:
                 pass
-            ws.call("Page.navigate", {"url": clean})
+            ws.call("Page.navigate", {"url": validated})
             deadline = time.monotonic() + 8.0
             while time.monotonic() < deadline:
                 try:

@@ -8,7 +8,7 @@
   <title>MyKOS · MyKOS</title>
   <link rel="icon" type="image/jpeg" href="/static/logo-mykos.jpg?v=20260924-1">
   <link rel="stylesheet" href="/static/xterm.min.css">
-  <link rel="stylesheet" href="/static/styles.css?v=20261220-superpanel-cdp">
+  <link rel="stylesheet" href="/static/styles.css?v=20261220-clean">
 </head>
 <body>
   <div class="app-shell">
@@ -451,9 +451,9 @@
           <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-label="Mostrar u ocultar panel MyKOS" aria-controls="sidebar" aria-expanded="true" title="Panel MyKOS">panel MyKOS</button>
         </div>
         <div class="session-actions" aria-label="Acciones de sesión">
-          <button id="header-update-pill" class="header-update-pill up-to-date" type="button" title="MyKOS v2.2.0 · En línea (clic para abrir Gestión local)">
+          <button id="header-update-pill" class="header-update-pill up-to-date" type="button" title="MyKOS v2.8.0 · En línea (clic para abrir Gestión local)">
             <span class="update-pulse-dot" aria-hidden="true"></span>
-            <span id="header-update-label">v2.2.0</span>
+            <span id="header-update-label">v2.8.0</span>
           </button>
           <label for="permission-mode-select" class="permission-mode-label" title="Controla qué puede hacer MyKOS sin tu intervención: solo leer, pedir tu aprobación cada vez, o acceso total con permiso permanente.">
             Permisos:
@@ -1482,8 +1482,6 @@
 
       <!-- Pestaña 1: Visor de Archivos estilo Antigravity -->
       <div id="sp-pane-files" class="superpanel-pane active" role="tabpanel">
-        <div id="sp-file-tabs" class="sp-file-tabs" hidden></div>
-
         <form id="sp-open-form" class="sp-open-form">
           <input id="sp-open-input" class="sp-open-input" type="text" autocomplete="off" spellcheck="false" placeholder="Abrir ruta (ej: README.md, gateway/app/media.py)..." />
           <button class="sp-open-btn" type="submit" title="Abrir archivo">Abrir</button>
@@ -1515,14 +1513,6 @@
       <!-- Pestaña 2: Terminal Bash PTY real (xterm.js + pty.openpty) -->
       <div id="sp-pane-terminal" class="right-sidebar-body terminal-body superpanel-pane" role="tabpanel" aria-labelledby="sp-tab-terminal" hidden>
         <div id="pty-xterm-host" class="pty-xterm-host" aria-label="Terminal Linux interactiva"></div>
-
-        <!-- Elementos legacy ocultos para compatibilidad -->
-        <div id="terminal-screen" class="terminal-screen" hidden></div>
-        <form id="terminal-form" class="terminal-form" hidden>
-          <span id="terminal-cwd-badge" class="terminal-cwd-badge">~ $</span>
-          <input id="terminal-input" class="terminal-input" type="text" autocomplete="off" spellcheck="false" />
-          <button id="terminal-submit-btn" class="terminal-submit-btn" type="submit"></button>
-        </form>
       </div>
 
       <!-- Pestaña 3: Navegador real Chromium (CDP interactivo, sin bloqueos de iframe) -->
@@ -1551,7 +1541,7 @@
   <script src="/static/muse-avatar.js?v=20261220-1"></script>
   <script src="/static/xterm.min.js"></script>
   <script src="/static/xterm-addon-fit.min.js"></script>
-  <script src="/static/app.js?v=20261220-superpanel-cdp"></script>
+  <script src="/static/app.js?v=20261220-clean"></script>
 </body>
 </html>
 

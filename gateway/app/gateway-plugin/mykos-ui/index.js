@@ -2615,90 +2615,6 @@ export default {
     });
 
     // Terminal interactiva Bash (desactivada por defecto por seguridad; requiere MYKOS_ENABLE_WEB_TERMINAL=1)
-    api.registerHttpRoute({
-      path: "/terminal",
-      auth: "plugin",
-      match: "exact",
-      handler: async (req, res) => {
-        if (!req.headers.origin || !isOwnRequest(req, cfg.extraOrigins)) {
-          sendJson(res, 403, { ok: false, error: "Petición bloqueada." });
-          return true;
-        }
-        if (!isWebAuthorized(req, WEB_SESSION_TOKEN, cfg.control?.token)) {
-          sendJson(res, 401, { ok: false, error: "unauthorized", message: "Sesión no autorizada para la terminal web." });
-          return true;
-        }
-        if (req.method !== "POST") {
-          sendJson(res, 405, { ok: false, error: "method_not_allowed" });
-          return true;
-        }
-        const terminalEnabled = process.env.MYKOS_ENABLE_WEB_TERMINAL === "1" || cfg.terminal?.enabled === true;
-        if (!terminalEnabled) {
-          sendJson(res, 403, {
-            ok: false,
-            error: "terminal_disabled",
-            output: "La terminal web está desactivada por seguridad. Define MYKOS_ENABLE_WEB_TERMINAL=1 para habilitarla.",
-            exitCode: 1,
-          });
-          return true;
-        }
-        let body;
-        try {
-          const buf = await readBody(req, 1_000_000);
-          body = JSON.parse(buf.toString("utf8") || "{}");
-        } catch {
-          sendJson(res, 400, { ok: false, error: "bad_json" });
-          return true;
-        }
-        const rawCommand = String(body?.command ?? "").trim();
-        let clientCwd = String(body?.cwd ?? os.homedir()).trim();
-        if (!existsSync(clientCwd) || !statSync(clientCwd).isDirectory()) {
-          clientCwd = os.homedir();
-        }
-        if (!rawCommand) {
-          sendJson(res, 200, { ok: true, output: "", cwd: clientCwd, exitCode: 0 });
-          return true;
-        }
-        controlAudit(cfg.control.auditFile, { event: "terminal_exec", cwd: clientCwd, command_preview: rawCommand.slice(0, 120) });
-        const safeEnv = {};
-        for (const [k, v] of Object.entries(process.env)) {
-          if (/(TOKEN|KEY|SECRET|PASSWORD|AUTH)/i.test(k) && !/^(SSH_AUTH_SOCK|GPG_AGENT_INFO)$/i.test(k)) continue;
-          safeEnv[k] = v;
-        }
-        const isWin = process.platform === "win32";
-        const shellExe = isWin ? "powershell.exe" : "/bin/bash";
-        const wrapped = isWin
-          ? `${rawCommand}\n$__CMD_EXIT__ = $LASTEXITCODE; if ($null -eq $__CMD_EXIT__) { $__CMD_EXIT__ = 0 }\nWrite-Output "___CWD_DELIM___"\n(Get-Location).Path\nWrite-Output "___EXIT_DELIM___"\nWrite-Output $__CMD_EXIT__`
-          : `${rawCommand}\n__CMD_EXIT__=$?\necho "___CWD_DELIM___"\npwd\necho "___EXIT_DELIM___"\necho $__CMD_EXIT__`;
-        exec(wrapped, { cwd: clientCwd, shell: shellExe, maxBuffer: 10 * 1024 * 1024, timeout: 60000, env: safeEnv }, (err, stdout = "", stderr = "") => {
-          stdout = stdout.replace(/\r\n/g, "\n");
-          let outputPart = stdout;
-          let newCwd = clientCwd;
-          let exitCode = 0;
-          if (stdout.includes("___CWD_DELIM___\n")) {
-            const [out, rest] = stdout.split("___CWD_DELIM___\n");
-            outputPart = out;
-            if (rest && rest.includes("___EXIT_DELIM___\n")) {
-              const [c, e] = rest.split("___EXIT_DELIM___\n");
-              newCwd = (c || "").trim() || clientCwd;
-              exitCode = parseInt((e || "").trim(), 10);
-              if (Number.isNaN(exitCode)) exitCode = err?.code ?? 0;
-            }
-          } else if (err) {
-            exitCode = typeof err.code === "number" ? err.code : 1;
-          }
-          const combined = (outputPart + (stderr ? (outputPart ? "\n" : "") + stderr : "")).replace(/\r\n/g, "\n");
-          sendJson(res, 200, {
-            ok: exitCode === 0,
-            output: combined,
-            cwd: newCwd,
-            exitCode,
-          });
-        });
-        return true;
-      },
-    });
-
     const controlRoutesEnabled = Boolean(controlPlane && (api.registrationMode === undefined || api.registrationMode === "full"));
     if (controlRoutesEnabled) {
       api.registerHttpRoute({
@@ -3308,12 +3224,31 @@ export default {
             return true;
           }
           const op = apiPath.slice("/api/pty/".length);
-          const raw = await readBody(req, 64 * 1024);
+          const raw = await readBody(req, 32 * 1024);
           let payload = {};
-          try { payload = raw.length ? JSON.parse(raw.toString("utf8")) : {}; } catch { payload = {}; }
+          try {
+            payload = raw.length ? JSON.parse(raw.toString("utf8")) : {};
+            if (!isObject(payload)) throw new Error("bad_json");
+          } catch {
+            sendJson(res, 400, { ok: false, error: "JSON inválido en ruta PTY." });
+            recordApiResult(400, { owner: "mykos-gateway" });
+            return true;
+          }
+          const cleanPty = {};
+          if (op === "input") {
+            if (typeof payload.data !== "string" || payload.data.length > 16384) {
+              sendJson(res, 400, { ok: false, error: "Entrada PTY inválida o demasiado grande." });
+              recordApiResult(400, { owner: "mykos-gateway" });
+              return true;
+            }
+            cleanPty.data = payload.data;
+          } else if (op === "start" || op === "resize" || op === "restart") {
+            if (payload.cols !== undefined) cleanPty.cols = Math.max(20, Math.min(300, Number(payload.cols) || 96));
+            if (payload.rows !== undefined) cleanPty.rows = Math.max(6, Math.min(120, Number(payload.rows) || 28));
+          }
           const result = await jsonRequest(
             `${backend.config.url}/mykos-control/pty/${op}`,
-            payload,
+            cleanPty,
             15_000,
             { "X-MyKOS-Control-Token": cfg.control.token },
           );
@@ -3323,12 +3258,39 @@ export default {
           return true;
         }
         if (req.method === "POST" && apiPath === "/api/browser-panel/action") {
-          const raw = await readBody(req, 64 * 1024);
+          const raw = await readBody(req, 32 * 1024);
           let payload = {};
-          try { payload = raw.length ? JSON.parse(raw.toString("utf8")) : {}; } catch { payload = {}; }
+          try {
+            payload = raw.length ? JSON.parse(raw.toString("utf8")) : {};
+            if (!isObject(payload)) throw new Error("bad_json");
+          } catch {
+            sendJson(res, 400, { ok: false, error: "JSON inválido en navegador del panel." });
+            recordApiResult(400, { owner: "mykos-gateway" });
+            return true;
+          }
+          const validOps = new Set(["open", "frame", "click", "scroll", "type", "key", "back", "reload", "close"]);
+          const op = String(payload.op || "").trim().toLowerCase();
+          if (!validOps.has(op)) {
+            sendJson(res, 400, { ok: false, error: "Operación de navegador no permitida." });
+            recordApiResult(400, { owner: "mykos-gateway" });
+            return true;
+          }
+          const cleanBrowser = {
+            op,
+            width: Math.max(360, Math.min(1600, Number(payload.width) || 1024)),
+            height: Math.max(320, Math.min(1200, Number(payload.height) || 768)),
+          };
+          if (op === "open") cleanBrowser.url = String(payload.url || "").slice(0, 2000);
+          if (op === "click" || op === "scroll") {
+            cleanBrowser.x = Number(payload.x) || 0;
+            cleanBrowser.y = Number(payload.y) || 0;
+            if (op === "scroll") cleanBrowser.delta_y = Math.max(-4000, Math.min(4000, Number(payload.delta_y) || 0));
+          }
+          if (op === "type") cleanBrowser.text = String(payload.text || "").slice(0, 512);
+          if (op === "key") cleanBrowser.key = String(payload.key || "").slice(0, 32);
           const result = await jsonRequest(
             `${backend.config.url}/mykos-control/browser-panel/action`,
-            payload,
+            cleanBrowser,
             25_000,
             { "X-MyKOS-Control-Token": cfg.control.token },
           );

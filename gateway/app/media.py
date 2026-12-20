@@ -75,14 +75,24 @@ _WHISPER_LOCK = threading.Lock()
 
 TTS_CONFIG = ROOT / "config" / "tts.json"
 TTS_ENGINES = {"kokoro", "chatterbox", "omnivoice", "phonon"}
-PHONON_PYTHON = Path(
-    os.environ.get(
-        "MYKOS_PHONON_PYTHON",
-        str(Path.home() / ".local" / "share" / "mykos-bla" / ".venv" / "bin" / "python")
-        if (Path.home() / ".local" / "share" / "mykos-bla" / ".venv" / "bin" / "python").is_file()
-        else str(Path.home() / ".config" / "VoiceStudio" / "runtime" / "project" / ".venv" / "bin" / "python"),
-    )
-)
+def _resolve_phonon_python() -> Path:
+    env_py = os.environ.get("MYKOS_PHONON_PYTHON", "").strip()
+    if env_py:
+        return Path(env_py).expanduser()
+    local_app_data = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+    candidates = [
+        Path.home() / ".local" / "share" / "mykos-bla" / ".venv" / "bin" / "python",
+        local_app_data / "MyKOS-Bla" / ".venv" / "Scripts" / "python.exe",
+        local_app_data / "Programs" / "MyKOS-Bla" / ".venv" / "Scripts" / "python.exe",
+        Path.home() / ".config" / "VoiceStudio" / "runtime" / "project" / ".venv" / "bin" / "python",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return candidates[0]
+
+
+PHONON_PYTHON = _resolve_phonon_python()
 PHONON_WORKER = ROOT / "phonon_worker.py"
 _PHONON_PROCESS: subprocess.Popen[str] | None = None
 _PHONON_LOCK = threading.Lock()

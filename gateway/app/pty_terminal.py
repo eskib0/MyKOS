@@ -24,6 +24,18 @@ else:
     termios = None  # type: ignore[assignment]
 
 
+def _scrub_pty_env() -> dict[str, str]:
+    env: dict[str, str] = {}
+    for k, v in os.environ.items():
+        ku = k.upper()
+        if ku.startswith("MYKOS_") and any(s in ku for s in ("TOKEN", "SECRET", "KEY", "HMAC")):
+            continue
+        if any(s in ku for s in ("API_KEY", "SECRET_KEY", "ACCESS_TOKEN", "CLIENT_SECRET", "PASSWORD")) and ku not in {"SSH_AUTH_SOCK", "GPG_AGENT_INFO"}:
+            continue
+        env[k] = v
+    return env
+
+
 class LocalPtySession:
     """Sesión PTY real de Linux (/bin/bash interactivo) para la terminal del Super Panel."""
 
@@ -102,6 +114,7 @@ class LocalPtySession:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 cwd=self._cwd if os.path.isdir(self._cwd) else str(Path.home()),
+                env=_scrub_pty_env(),
                 bufsize=0,
             )
             self._win_proc = proc
@@ -133,7 +146,7 @@ class LocalPtySession:
                     os.chdir(self._cwd if os.path.isdir(self._cwd) else str(Path.home()))
                 except OSError:
                     pass
-                env = dict(os.environ)
+                env = _scrub_pty_env()
                 env["TERM"] = "xterm-256color"
                 env["COLORTERM"] = "truecolor"
                 env.setdefault("LANG", "es_ES.UTF-8")

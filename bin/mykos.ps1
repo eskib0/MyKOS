@@ -362,6 +362,34 @@ function Invoke-MykosTest {
     Write-Host "✅ Todas las pruebas superadas." -ForegroundColor Green
 }
 
+function Invoke-MykosTerminal {
+    param([string]$Action = "status")
+    $pyExe = Get-MykosPython
+    switch ($Action.ToLower()) {
+        { $_ -in @("on", "enable", "true", "1") } {
+            & $pyExe -c "import json, pathlib, sys; p = pathlib.Path(sys.argv[1]); d = json.loads(p.read_text(encoding='utf-8')) if p.exists() else {}; cfg = d.setdefault('plugins', {}).setdefault('entries', {}).setdefault('mykos-ui', {}).setdefault('config', {}); cfg.setdefault('terminal', {})['enabled'] = True; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps(d, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')" $ConfigFile
+            Write-Host "✅ Terminal web HABILITADA en $ConfigFile" -ForegroundColor Green
+            if (Get-MykosProcess) { Invoke-MykosStop; Invoke-MykosStart }
+        }
+        { $_ -in @("off", "disable", "false", "0") } {
+            & $pyExe -c "import json, pathlib, sys; p = pathlib.Path(sys.argv[1]); d = json.loads(p.read_text(encoding='utf-8')) if p.exists() else {}; cfg = d.setdefault('plugins', {}).setdefault('entries', {}).setdefault('mykos-ui', {}).setdefault('config', {}); cfg.setdefault('terminal', {})['enabled'] = False; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps(d, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')" $ConfigFile
+            Write-Host "🔒 Terminal web DESACTIVADA (por defecto seguro) en $ConfigFile" -ForegroundColor Yellow
+            if (Get-MykosProcess) { Invoke-MykosStop; Invoke-MykosStart }
+        }
+        "status" {
+            $enabled = & $pyExe -c "import json, pathlib, sys; p = pathlib.Path(sys.argv[1]); d = json.loads(p.read_text(encoding='utf-8')) if p.exists() else {}; print('1' if d.get('plugins', {}).get('entries', {}).get('mykos-ui', {}).get('config', {}).get('terminal', {}).get('enabled') else '0')" $ConfigFile
+            if ($enabled.Trim() -eq "1" -or $env:MYKOS_ENABLE_WEB_TERMINAL -eq "1") {
+                Write-Host "Terminal web: HABILITADA (usa 'mykos terminal off' para desactivarla)" -ForegroundColor Green
+            } else {
+                Write-Host "Terminal web: DESACTIVADA por seguridad (usa 'mykos terminal on' para activarla)" -ForegroundColor Yellow
+            }
+        }
+        default {
+            Write-Host "Uso: mykos terminal <on|off|status>"
+        }
+    }
+}
+
 $Command = if ($args.Count -gt 0) { $args[0] } else { "status" }
 $RestArgs = if ($args.Count -gt 1) { $args[1..($args.Count - 1)] } else { @() }
 
@@ -409,10 +437,14 @@ switch ($Command) {
         $pyExe = Get-MykosPython
         & $pyExe (Join-Path $MykosRoot "apps\analizador\main.py") @RestArgs
     }
+    "terminal" {
+        $act = if ($RestArgs.Count -gt 0) { $RestArgs[0] } else { "status" }
+        Invoke-MykosTerminal -Action $act
+    }
     { $_ -in @("test", "tests", "check") } { Invoke-MykosTest }
     { $_ -in @("update", "upgrade") } { Invoke-MykosUpdate }
     default {
         Show-MykosLogo "MyKOS CLI (Windows) · Gestión integral del ecosistema MyKOS"
-        Write-Host "Uso: mykos <run|start|stop|restart|status|doctor [--fix]|open|logs [-f]|store|swarm|rea|analizador|test>"
+        Write-Host "Uso: mykos <run|start|stop|restart|status|doctor [--fix]|open|logs [-f]|terminal [on|off|status]|store|swarm|rea|analizador|test>"
     }
 }

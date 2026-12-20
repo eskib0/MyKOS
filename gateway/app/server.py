@@ -4192,12 +4192,14 @@ def backend_health(check_gateway: bool = False) -> dict[str, Any]:
 _FILE_PREVIEW_MAX_TEXT_BYTES = 512 * 1024
 _FILE_PREVIEW_MAX_MEDIA_BYTES = 12 * 1024 * 1024
 _FILE_PREVIEW_BLOCKED_PARTS = {
-    ".ssh", ".gnupg", ".aws", "credentials", "oauth", ".git",
+    ".ssh", ".gnupg", ".aws", "credentials", "oauth", ".git", "gateway-state",
 }
 _FILE_PREVIEW_BLOCKED_NAMES = {
     ".env", "id_rsa", "id_ed25519", "id_ecdsa", "authorized_keys", "known_hosts",
+    "conversations.json", "swarm.json", "mykos-backend.log", "mykos-backend.log.1",
+    "token.json", "tokens.json", "secrets.json", "auth.json", ".netrc", ".npmrc", ".pypirc",
 }
-_FILE_PREVIEW_BLOCKED_EXTS = {".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"}
+_FILE_PREVIEW_BLOCKED_EXTS = {".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".sqlite", ".sqlite3", ".db", ".wal"}
 _FILE_PREVIEW_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".bmp"}
 _FILE_PREVIEW_AUDIO_EXTS = {".wav", ".mp3", ".ogg", ".m4a", ".flac"}
 _FILE_PREVIEW_VIDEO_EXTS = {".mp4", ".webm", ".mov"}

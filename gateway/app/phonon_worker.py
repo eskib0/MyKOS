@@ -17,7 +17,6 @@ SPANISH_VOICE_IDS = {
     "Noa", "Alba", "Candela", "Lucía-Sol", "Celia", "Alicia", "Nerea", "Rebeca",
     "Regina", "Jimena", "Ximena", "Danae", "Azucena", "Lalo", "Aldo", "Yael",
     "Ulises", "Leonel", "Nico",
-    "Loquendo", "Ciber-IA", "Casco-Táctico",
 }
 
 
@@ -51,6 +50,7 @@ def _apply_igor_wav_dsp(wav_bytes: bytes, sample_rate: int = 24000) -> bytes:
         "alimiter=limit=0.95"
     )
     try:
+        popen_kw = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if sys.platform == "win32" else {}
         res = subprocess.run(
             [
                 ffmpeg_bin, "-hide_banner", "-loglevel", "error",
@@ -60,6 +60,7 @@ def _apply_igor_wav_dsp(wav_bytes: bytes, sample_rate: int = 24000) -> bytes:
             input=wav_bytes,
             capture_output=True,
             timeout=10,
+            **popen_kw,
         )
         if res.returncode == 0 and len(res.stdout) > 44:
             return res.stdout
