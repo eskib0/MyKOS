@@ -865,6 +865,22 @@
                   <span class="engine-model-info" id="model-info-strata">Desconectado</span>
                 </div>
               </div>
+
+              <!-- Motor 4: Avalon CUDA MoE -->
+              <div class="local-engine-card" id="engine-card-avalon">
+                <div class="engine-card-header">
+                  <div class="engine-title-row">
+                    <span class="engine-pilot off" id="pilot-avalon" title="Estado: OFF"></span>
+                    <strong>Avalon GPU</strong>
+                  </div>
+                  <span class="engine-status-badge off" id="badge-avalon">OFF</span>
+                </div>
+                <p class="engine-desc">Motor CUDA Avalon con caché LRU de expertos MoE en VRAM y arena O_DIRECT.</p>
+                <div class="engine-meta-row">
+                  <span class="engine-endpoint">http://127.0.0.1:18081</span>
+                  <span class="engine-model-info" id="model-info-avalon">Desconectado</span>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -973,7 +989,7 @@
               <line x1="12" y1="19" x2="12" y2="23"></line>
               <line x1="8" y1="23" x2="16" y2="23"></line>
             </svg>
-            <span>Voz y Micrófono</span>
+            <span>Voz y Avatares</span>
           </button>
           <button class="settings-tab-btn" type="button" data-settings-tab="management">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1237,10 +1253,56 @@
           <!-- Pestaña 2: Ajustes de Voz y Micrófono (Configurables) -->
           <div id="settings-tab-voice" class="settings-tab-panel">
             <div class="settings-tab-header">
-              <p class="settings-hint">Ajusta el ritmo de conversación, la sensibilidad del micro y la velocidad de locución.</p>
+              <p class="settings-hint">Elige tu avatar de llamada, la voz local (0 MB VRAM), la sensibilidad del micro y la velocidad de locución.</p>
             </div>
 
             <div class="voice-settings-grid">
+              <!-- Ajuste 0: Selector extensible de Avatares y Voz local (Phonon-40M-ES) -->
+              <div class="voice-setting-card voice-avatar-studio-card">
+                <div class="voice-setting-header">
+                  <div class="voice-setting-icon">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                      <circle cx="12" cy="7" r="4"></circle>
+                    </svg>
+                  </div>
+                  <div>
+                    <strong>Avatar y voz de llamada</strong>
+                    <span>Selecciona el avatar para la ventana flotante Muse y la voz local Phonon-40M-ES (0 MB VRAM).</span>
+                  </div>
+                </div>
+                <div id="call-avatar-grid" class="call-avatar-grid" role="radiogroup" aria-label="Avatar de llamada"></div>
+                <div class="voice-tts-picker-row">
+                  <label for="voice-tts-select">Voz local activa</label>
+                  <select id="voice-tts-select" class="voice-tts-select">
+                    <optgroup label="España · Masculinas">
+                      <option value="Igor">Igor · España (M · barítono)</option>
+                      <option value="Nuno">Nuno · España (M · claro)</option>
+                      <option value="Iker">Iker · España (M · natural)</option>
+                      <option value="Borja">Borja · España (M · cálido)</option>
+                      <option value="Guillermo">Guillermo · España (M · locutor)</option>
+                      <option value="Izan">Izan · España (M · joven)</option>
+                    </optgroup>
+                    <optgroup label="España · Femeninas">
+                      <option value="Alba">Alba · España (F · clara y viva)</option>
+                      <option value="Noa">Noa · España (F · natural)</option>
+                      <option value="Candela">Candela · España (F · expresiva)</option>
+                      <option value="Lucía-Sol">Lucía-Sol · España (F · luminosa)</option>
+                      <option value="Celia">Celia · España (F · suave)</option>
+                      <option value="Alicia">Alicia · España (F · serena)</option>
+                      <option value="Nerea">Nerea · España (F · fresca)</option>
+                      <option value="Rebeca">Rebeca · España (F · firme)</option>
+                    </optgroup>
+                    <optgroup label="Latino / Neutro">
+                      <option value="Regina">Regina · Neutro (F)</option>
+                      <option value="Jimena">Jimena · Neutro (F)</option>
+                      <option value="Ulises">Ulises · MX (M · grave)</option>
+                      <option value="Leonel">Leonel · MX (M · suave)</option>
+                      <option value="Nico">Nico · MX (M · directo)</option>
+                    </optgroup>
+                  </select>
+                </div>
+              </div>
               <!-- Ajuste 1: Pausa antes de responder (VAD silence) -->
               <div class="voice-setting-card">
                 <div class="voice-setting-header">

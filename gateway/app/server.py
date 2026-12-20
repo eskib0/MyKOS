@@ -108,6 +108,12 @@ from strata import (
     strata_model_catalog,
     strata_status,
 )
+from avalon import (
+    AVALON_URL,
+    avalon_chat_request,
+    avalon_model_catalog,
+    avalon_status,
+)
 from llamacpp import (
     ensure_llamacpp_model,
     llamacpp_chat_request,
@@ -1864,6 +1870,10 @@ def get_model_catalog() -> tuple[list[dict[str, Any]], str]:
         logger.warning(f"Error cargando catálogo llama.cpp: {error}")
     try:
         models.extend(strata_model_catalog())
+    except Exception:
+        pass
+    try:
+        models.extend(avalon_model_catalog())
     except Exception as error:
         pass
     claude = claude_model_summary()
@@ -1913,6 +1923,7 @@ def build_status_catalog_payload() -> dict[str, Any]:
             "endpoint": OLLAMA_URL,
         },
         "strata": {"online": False, "loaded_model": "", "status": "offline", "endpoint": "http://127.0.0.1:18080"},
+        "avalon": {"online": False, "loaded_model": "", "status": "offline", "endpoint": AVALON_URL},
     }
     try:
         l_status = llamacpp_status()
@@ -1931,6 +1942,16 @@ def build_status_catalog_payload() -> dict[str, Any]:
             "status": s_status.get("status", "online" if s_status.get("online") else "offline"),
             "loaded_model": s_status.get("loaded_model", ""),
             "endpoint": "http://127.0.0.1:18080",
+        }
+    except Exception:
+        pass
+    try:
+        a_status = avalon_status()
+        engines["avalon"] = {
+            "online": bool(a_status.get("online")),
+            "status": a_status.get("status", "online" if a_status.get("online") else "offline"),
+            "loaded_model": a_status.get("loaded_model", ""),
+            "endpoint": AVALON_URL,
         }
     except Exception:
         pass
@@ -2014,7 +2035,7 @@ def normalise_generation_settings(
     if (
         thinking_capable
         and effort == "off"
-        and selected_model.get("provider") in {"ollama", "llama_cpp", "strata"}
+        and selected_model.get("provider") in {"ollama", "llama_cpp", "strata", "avalon"}
         and os.environ.get("MYKOS_FORCE_THINK", "1").strip() != "0"
     ):
         effort = "medium"
@@ -2054,6 +2075,8 @@ def system_prompt_for_model(selected_model: dict[str, Any]) -> str:
             provider = "llama_cpp"
         elif model_name.startswith("strata/"):
             provider = "strata"
+        elif model_name.startswith("avalon/"):
+            provider = "avalon"
         elif model_name.startswith("openrouter/"):
             provider = "openrouter"
         elif model_name.startswith("bedrock/"):
@@ -2111,6 +2134,13 @@ def system_prompt_for_model(selected_model: dict[str, Any]) -> str:
         processing_scope = "local en este equipo mediante Strata con GPU CUDA en http://127.0.0.1:18080"
         provider_note = (
             "Este MyKOS está usando el motor local de alto rendimiento Strata con CUDA. "
+            "La petición pasa por el Gateway propio de MyKOS, que ejecuta y controla las herramientas; "
+            "el motor no tiene acceso directo al sistema de archivos ni al sistema operativo."
+        )
+    elif provider == "avalon":
+        processing_scope = f"local en este equipo mediante Avalon CUDA MoE en {AVALON_URL}"
+        provider_note = (
+            "Este MyKOS está usando el motor local Avalon CUDA (caché LRU de expertos MoE y arena O_DIRECT). "
             "La petición pasa por el Gateway propio de MyKOS, que ejecuta y controla las herramientas; "
             "el motor no tiene acceso directo al sistema de archivos ni al sistema operativo."
         )
@@ -2754,6 +2784,7 @@ def run_benchmark(payload: dict[str, Any]) -> dict[str, Any]:
         ollama_request_fn=ollama_request,
         llama_cpp_chat_fn=llama_cpp_chat_request,
         strata_chat_fn=strata_chat_request,
+        avalon_chat_fn=avalon_chat_request,
         gateway_requester=mykos_gateway_model_request if (MYKOS_GATEWAY_ENABLED and MYKOS_CONTROL_TOKEN) else None,
         utc_now_fn=utc_now,
     )

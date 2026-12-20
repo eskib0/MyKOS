@@ -28,6 +28,8 @@ function providerFor(model) {
   if (value.startsWith("qwen-cli/")) return "qwen_cli";
   if (value.startsWith("anthropic/") || value === "claude-sonnet-oauth") return "anthropic";
   if (value === "mykos-cuda" || value.startsWith("strata/")) return "strata";
+  if (value.startsWith("avalon/")) return "avalon";
+  if (value.startsWith("llama_cpp/") || value.startsWith("llamacpp/")) return "llama_cpp";
   if (!value.includes("/")) return "ollama";
   return "unknown";
 }

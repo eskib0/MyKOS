@@ -870,6 +870,7 @@ function resolveConfig(api) {
   const model = {
     llamaUrl: String(modelRaw.llamaUrl || process.env.MYKOS_LLAMA_CPP_URL || "http://127.0.0.1:9931").replace(/\/+$/, ""),
     strataUrl: String(modelRaw.strataUrl || process.env.MYKOS_STRATA_URL || process.env.STRATA_URL || "http://127.0.0.1:18080").replace(/\/+$/, ""),
+    avalonUrl: String(modelRaw.avalonUrl || process.env.MYKOS_AVALON_URL || process.env.AVALON_URL || "http://127.0.0.1:18081").replace(/\/+$/, ""),
     ollamaUrl: String(modelRaw.ollamaUrl || process.env.OLLAMA_URL || "http://127.0.0.1:11434").replace(/\/+$/, ""),
     llamaExe: String(modelRaw.llamaExe || process.env.MYKOS_LLAMA_CPP_EXE || resolvedDefaultLlamaBin),
     llamaModel: String(modelRaw.llamaModel || process.env.MYKOS_LLAMA_CPP_MODEL || defaultLlamaModel),
@@ -1338,6 +1339,16 @@ class ModelController {
     }
   }
 
+  async probeAvalon() {
+    const result = await probeJson(`${this.config.avalonUrl}/health`, 1_500);
+    return result?.json?.status === "ok" || result?.json?.status === "loading model";
+  }
+
+  async ensureAvalon() {
+    if (await this.probeAvalon()) return;
+    await this.unloadOllama();
+  }
+
   async probeStrata() {
     const result = await probeJson(`${this.config.strataUrl}/health`, 1_500);
     return result?.json?.status === "ok" || result?.json?.status === "loading model";
@@ -1372,6 +1383,10 @@ class ModelController {
       }
       await this.ensureLlama(payload?.model);
       return this.upstream(this.config.llamaUrl, payload, 900_000, signal);
+    }
+    if (provider === "avalon") {
+      await this.ensureAvalon();
+      return this.upstream(this.config.avalonUrl, payload, 900_000, signal);
     }
     if (provider === "strata") {
       await this.ensureStrata();
@@ -2546,9 +2561,10 @@ export default {
           },
         );
       },
-      synthesizer: async (phrase, { signal }) => {
+      synthesizer: async (phrase, { signal, voice }) => {
         if (!controlPlane) throw new VoiceEngineError(503, "control_unavailable", "El plano de control de voz no está disponible.");
-        return controlPlane.workerClient({ operation: "voice-tts" }).tts(phrase, "em_alex", signal);
+        const chosenVoice = typeof voice === "string" && voice.trim() ? voice.trim().slice(0, 40) : "Igor";
+        return controlPlane.workerClient({ operation: "voice-tts" }).tts(phrase, chosenVoice, signal);
       },
     });
     // El Gateway puede registrar el plugin más de una vez antes de arrancar los servicios. El motor de voz se
@@ -3821,7 +3837,7 @@ export default {
               });
               const toolMsg = toolMessageForResult(actionResult, Boolean(record.supports_vision), String(record.tool_name || action.kind || ""));
               const lastMsg = messages.at(-1);
-              if ((model === "mykos-cuda" || model.startsWith("llama_cpp/") || model.startsWith("llamacpp/") || model.startsWith("strata/")) && Array.isArray(lastMsg?.tool_calls) && lastMsg.tool_calls[0]?.id) {
+              if ((model === "mykos-cuda" || model.startsWith("llama_cpp/") || model.startsWith("llamacpp/") || model.startsWith("strata/") || model.startsWith("avalon/")) && Array.isArray(lastMsg?.tool_calls) && lastMsg.tool_calls[0]?.id) {
                 toolMsg.tool_call_id = String(lastMsg.tool_calls[0].id);
               }
               messages.push(toolMsg);

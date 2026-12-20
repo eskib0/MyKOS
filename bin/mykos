@@ -725,6 +725,11 @@ JSON
   else
     echo -e "  ${C_DIM}• Strata server en reposo en :18080 (se gestiona bajo demanda)${C_RESET}"
   fi
+  if curl -fsS --max-time 1 "http://127.0.0.1:18081/health" >/dev/null 2>&1; then
+    ok_msg "Motor CUDA Avalon activo en 127.0.0.1:18081"
+  else
+    echo -e "  ${C_DIM}• Avalon server en reposo en :18081 (arranca con avalon-serve)${C_RESET}"
+  fi
 
   if [[ "$deep" -eq 1 ]]; then
     echo ""

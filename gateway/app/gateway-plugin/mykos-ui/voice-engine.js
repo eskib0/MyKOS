@@ -340,6 +340,7 @@ export class VoiceCallEngine {
             index,
             total: phrases.length,
             signal: controller.signal,
+            voice: typeof input.voice === "string" ? input.voice.trim() : "",
           });
           audio.push(piece);
           // Avisa en cuanto esta frase está lista (modo streaming de la ruta HTTP);

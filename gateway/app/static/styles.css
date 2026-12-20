@@ -1158,6 +1158,76 @@ h1 { margin: 5px 0 0; font-size: 22px; font-weight: 600; }
 .voice-mode-option[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-subtle); box-shadow: inset 0 0 0 1px var(--accent); }
 .voice-mode-option[aria-pressed="true"] strong::before { content: "✓ "; color: var(--accent); }
 .voice-mode-option:disabled { opacity: .55; cursor: default; }
+.voice-avatar-studio-card { grid-column: 1 / -1; }
+.call-avatar-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.call-avatar-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+  background: rgba(14, 22, 32, .72);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color .16s ease, transform .14s ease, box-shadow .16s ease;
+}
+.call-avatar-option:hover {
+  border-color: var(--line-strong);
+  transform: translateY(-1px);
+}
+.call-avatar-option.active {
+  border-color: var(--avatar-accent, var(--accent));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--avatar-accent, var(--accent)) 28%, transparent);
+  background: rgba(20, 32, 46, .92);
+}
+.call-avatar-thumb {
+  width: 96px;
+  height: 96px;
+  border-radius: 12px;
+  object-fit: cover;
+  background: #ffffff;
+}
+.call-avatar-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+}
+.call-avatar-meta strong { font-size: 13px; color: var(--text-strong); }
+.call-avatar-meta span { font-size: 11px; color: var(--muted); }
+.voice-tts-picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.voice-tts-picker-row label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-strong);
+  white-space: nowrap;
+}
+.voice-tts-select {
+  flex: 1;
+  max-width: 340px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg-soft, #13202b);
+  color: var(--text-strong);
+  font-size: 12px;
+}
 @media (max-width: 720px) { .voice-mode-options { grid-template-columns: 1fr; } }
 .permission-meta { grid-column: 1; color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
 .permission-revoke { grid-column: 2; grid-row: 1 / span 2; align-self: center; padding: 6px 9px; border: 1px solid #8a3b3b; border-radius: 6px; color: #ffdada; background: rgba(211, 47, 47, .12); font-size: 11px; }

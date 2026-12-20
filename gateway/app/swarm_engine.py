@@ -32,7 +32,7 @@ SWARM_DOC_NAME = "swarm"
 SWARM_FILE = DATA_DIR / "swarm.json"
 MAX_AUTO_HOPS = 6
 MAX_BOARD_MESSAGES = 400
-LOCAL_PROVIDERS = {"ollama", "llama_cpp", "llamacpp", "strata"}
+LOCAL_PROVIDERS = {"ollama", "llama_cpp", "llamacpp", "strata", "avalon"}
 FACTORIA_MEMBER_SET = {"arquitecto", "backend", "frontend", "qa-verificador"}
 FACTORIA_SKILL_CANDIDATES = (
     Path.home() / ".mykos" / "skills" / "swarm-factoria-software" / "SKILL.md",

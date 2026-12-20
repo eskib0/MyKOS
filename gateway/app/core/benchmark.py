@@ -89,6 +89,7 @@ def run_model_benchmark(
     ollama_request_fn: Callable[..., dict[str, Any]],
     llama_cpp_chat_fn: Callable[..., dict[str, Any]],
     strata_chat_fn: Callable[..., dict[str, Any]],
+    avalon_chat_fn: Callable[..., dict[str, Any]] | None = None,
     gateway_requester: Any = None,
     utc_now_fn: Callable[[], str],
 ) -> dict[str, Any]:
@@ -106,12 +107,19 @@ def run_model_benchmark(
     # La salida corta hace comparables las pruebas y evita que un modelo
     # convierta el benchmark en una conversación larga.
     options["num_predict"] = BENCHMARK_OUTPUT_TOKENS
-    if selected_model.get("provider") in {"llama_cpp", "strata"}:
+    if selected_model.get("provider") in {"llama_cpp", "strata", "avalon"}:
         provider_name = str(selected_model.get("provider"))
         started_ns = time.perf_counter_ns()
         try:
             if provider_name == "strata":
                 result = strata_chat_fn(
+                    [{"role": "user", "content": BENCHMARK_PROMPT}],
+                    {**generation, "options": options},
+                    model_name=model,
+                    gateway_requester=gateway_requester,
+                )
+            elif provider_name == "avalon" and avalon_chat_fn is not None:
+                result = avalon_chat_fn(
                     [{"role": "user", "content": BENCHMARK_PROMPT}],
                     {**generation, "options": options},
                     model_name=model,
@@ -154,7 +162,7 @@ def run_model_benchmark(
             prompt_rate = _rate_per_second(prompt_tokens, prompt_ms * 1_000_000)
         if not isinstance(output_rate, (int, float)):
             output_rate = _rate_per_second(output_tokens, (eval_ms or wall_ms) * 1_000_000)
-        engine_label = "Strata" if provider_name == "strata" else "llama.cpp"
+        engine_label = "Strata" if provider_name == "strata" else ("Avalon" if provider_name == "avalon" else "llama.cpp")
         return {
             "profile": profile_id,
             "label": profile.get("label", profile_id),
@@ -241,6 +249,7 @@ def execute_benchmark_suite(
     ollama_request_fn: Callable[..., dict[str, Any]],
     llama_cpp_chat_fn: Callable[..., dict[str, Any]],
     strata_chat_fn: Callable[..., dict[str, Any]],
+    avalon_chat_fn: Callable[..., dict[str, Any]] | None = None,
     gateway_requester: Any = None,
     utc_now_fn: Callable[[], str],
 ) -> dict[str, Any]:
@@ -278,6 +287,7 @@ def execute_benchmark_suite(
                 ollama_request_fn=ollama_request_fn,
                 llama_cpp_chat_fn=llama_cpp_chat_fn,
                 strata_chat_fn=strata_chat_fn,
+                avalon_chat_fn=avalon_chat_fn,
                 gateway_requester=gateway_requester,
                 utc_now_fn=utc_now_fn,
             )

@@ -461,6 +461,8 @@ function updateModelMeta() {
         : "Este modelo puede enviar las peticiones fuera de este equipo a servidores en la nube.")
       : model.provider === "strata"
       ? "Este modelo se ejecuta localmente mediante Strata con GPU CUDA."
+      : model.provider === "avalon"
+      ? "Este modelo se ejecuta localmente mediante Avalon CUDA MoE (caché LRU de expertos + arena O_DIRECT)."
       : (model.provider === "llama_cpp" || model.provider === "llamacpp")
       ? "Este modelo se ejecuta localmente mediante llama.cpp con CUDA."
       : "Este modelo se ejecuta localmente mediante Ollama."
@@ -1090,6 +1092,10 @@ async function updateLocalEnginesStatus(forceReload = false) {
   const badgeStrata = document.querySelector("#badge-strata");
   const infoStrata = document.querySelector("#model-info-strata");
 
+  const pilotAvalon = document.querySelector("#pilot-avalon");
+  const badgeAvalon = document.querySelector("#badge-avalon");
+  const infoAvalon = document.querySelector("#model-info-avalon");
+
   if (forceReload || !state.engines) {
     try {
       const statusData = await api("/api/status");
@@ -1175,6 +1181,30 @@ async function updateLocalEnginesStatus(forceReload = false) {
       badgeStrata.className = "engine-status-badge off";
       badgeStrata.textContent = "OFF";
       infoStrata.textContent = "Desconectado";
+    }
+  }
+
+  // 4. Avalon GPU (CUDA MoE)
+  const avalon = engines.avalon;
+  const avalonModels = state.models?.filter((m) => m.provider === "avalon") || [];
+  const avalonOnline = Boolean((avalon && avalon.online) || avalonModels.length > 0);
+  const avalonLoaded = avalon
+    ? (avalon.loaded_model || "")
+    : (avalonModels.find((m) => m.status === "online")?.label || avalonModels[0]?.label || "");
+
+  if (pilotAvalon && badgeAvalon && infoAvalon) {
+    if (avalonOnline) {
+      pilotAvalon.className = "engine-pilot on";
+      pilotAvalon.title = "Estado: ON · Avalon CUDA MoE activo";
+      badgeAvalon.className = "engine-status-badge on";
+      badgeAvalon.textContent = "ON";
+      infoAvalon.textContent = avalonLoaded ? `Cargado: ${avalonLoaded}` : "En línea";
+    } else {
+      pilotAvalon.className = "engine-pilot off";
+      pilotAvalon.title = "Estado: OFF · Desconectado";
+      badgeAvalon.className = "engine-status-badge off";
+      badgeAvalon.textContent = "OFF";
+      infoAvalon.textContent = "Desconectado";
     }
   }
 }
@@ -1731,8 +1761,109 @@ function syncVoiceSettingsUi() {
   }
 }
 
+const MYKOS_CALL_AVATARS = [
+  {
+    id: "igorito",
+    name: "Igorito",
+    subtitle: "Cian · 4 estados",
+    accent: "#00e5ff",
+    tintRgb: "90, 182, 216",
+    defaultVoice: "Igor",
+    poster: "/static/igorito_poster.webp",
+    clips: {
+      idle: "/static/igorito_idle.mp4",
+      waking: "/static/igorito_waking.mp4",
+      working: "/static/igorito_working.mp4",
+      speaking: "/static/igorito_speaking.mp4",
+    },
+  },
+  {
+    id: "igorita",
+    name: "Igorita",
+    subtitle: "Rosa · 4 estados",
+    accent: "#f45cb6",
+    tintRgb: "244, 92, 182",
+    defaultVoice: "Alba",
+    poster: "/static/igorita_poster.webp",
+    clips: {
+      idle: "/static/igorita_idle.mp4",
+      waking: "/static/igorita_waking.mp4",
+      working: "/static/igorita_working.mp4",
+      speaking: "/static/igorita_speaking.mp4",
+    },
+  },
+];
+
+function getSelectedCallAvatar() {
+  let saved = "igorito";
+  try { saved = localStorage.getItem("mykos-call-avatar") || "igorito"; } catch {}
+  return MYKOS_CALL_AVATARS.find((a) => a.id === saved) || MYKOS_CALL_AVATARS[0];
+}
+
+function getSelectedCallVoice() {
+  try {
+    const saved = localStorage.getItem("mykos-call-voice");
+    if (saved && saved.trim()) return saved.trim();
+  } catch {}
+  return getSelectedCallAvatar().defaultVoice || "Igor";
+}
+
+function renderCallAvatarPicker() {
+  const grid = document.getElementById("call-avatar-grid");
+  const voiceSelect = document.getElementById("voice-tts-select");
+  const current = getSelectedCallAvatar();
+  if (voiceSelect) {
+    const currentVoice = getSelectedCallVoice();
+    if ([...voiceSelect.options].some((o) => o.value === currentVoice)) {
+      voiceSelect.value = currentVoice;
+    }
+    if (!voiceSelect.dataset.wired) {
+      voiceSelect.dataset.wired = "1";
+      voiceSelect.addEventListener("change", () => {
+        try { localStorage.setItem("mykos-call-voice", voiceSelect.value || "Igor"); } catch {}
+      });
+    }
+  }
+  if (!grid) return;
+  grid.replaceChildren();
+  for (const av of MYKOS_CALL_AVATARS) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `call-avatar-option${av.id === current.id ? " active" : ""}`;
+    btn.style.setProperty("--avatar-accent", av.accent);
+    btn.setAttribute("role", "radio");
+    btn.setAttribute("aria-checked", String(av.id === current.id));
+    const img = document.createElement("img");
+    img.className = "call-avatar-thumb";
+    img.src = av.poster;
+    img.alt = av.name;
+    const meta = document.createElement("div");
+    meta.className = "call-avatar-meta";
+    const strong = document.createElement("strong");
+    strong.textContent = av.name;
+    const span = document.createElement("span");
+    span.textContent = `${av.subtitle} · voz ${av.defaultVoice}`;
+    meta.append(strong, span);
+    btn.append(img, meta);
+    btn.addEventListener("click", () => {
+      try {
+        localStorage.setItem("mykos-call-avatar", av.id);
+        localStorage.setItem("mykos-call-voice", av.defaultVoice);
+      } catch {}
+      renderCallAvatarPicker();
+      if (_museCallAvatar) {
+        try { _museCallAvatar.destroy(); } catch {}
+        _museCallAvatar = null;
+        startCallVisual();
+      }
+    });
+    grid.appendChild(btn);
+  }
+}
+
 function initVoiceSettings() {
   syncVoiceSettingsUi();
+  renderCallAvatarPicker();
 
   const silenceBtns = document.querySelectorAll(".voice-silence-btn");
   for (const btn of silenceBtns) {
@@ -3585,6 +3716,7 @@ function renderQwenCliStatus() {
 function providerLabel(provider, models) {
   const labels = {
     strata: "Strata · GPU CUDA",
+    avalon: "Avalon · GPU CUDA",
     ollama: "Ollama",
     llama_cpp: "llama.cpp · CUDA",
     anthropic_oauth: "Anthropic · Claude OAuth",
@@ -6417,6 +6549,10 @@ function startCallVisual() {
     state.callTimerId = setInterval(paint, 1000);
   }
   _wireMuseCallCardInteractions();
+  const activeAvatar = getSelectedCallAvatar();
+  if (elements.voiceCallStage && activeAvatar.tintRgb) {
+    elements.voiceCallStage.style.setProperty("--call-tint", activeAvatar.tintRgb);
+  }
   const mediaMount = document.getElementById("muse-call-media");
   if (!_museCallAvatar && mediaMount && window.MyKOSMuseAvatar) {
     mediaMount.innerHTML = "";
@@ -6424,13 +6560,8 @@ function startCallVisual() {
       mode: "talk",
       shape: "rounded",
       size: "100%",
-      poster: "/static/igorito_poster.webp",
-      clips: {
-        idle: "/static/igorito_idle.mp4",
-        waking: "/static/igorito_waking.mp4",
-        working: "/static/igorito_working.mp4",
-        speaking: "/static/igorito_speaking.mp4",
-      },
+      poster: activeAvatar.poster,
+      clips: activeAvatar.clips,
       onEvent: (ev) => {
         if (ev && ev.type === "waking-ended") {
           _museCallWaking = false;
@@ -6880,6 +7011,7 @@ async function sendLocalVoiceMessage(message, signal) {
         turnId,
         transcript: message,
         model: selectedModel(),
+        voice: getSelectedCallVoice(),
         stream: true,
         permission_mode: document.getElementById("permission-mode-select")?.value || "supervisado",
       },
