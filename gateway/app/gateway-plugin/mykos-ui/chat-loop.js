@@ -875,6 +875,12 @@ export async function runChatLoop(input, deps) {
   // operaciones de mayor riesgo (solo "once" en allowedModes) siguen pidiendo aprobación en cualquier modo: ningún
   // modo de la interfaz puede saltarse esa frontera.
   ctx.permissionMode = ["solo_lectura", "acceso_total"].includes(text(input.permission_mode)) ? text(input.permission_mode) : "supervisado";
+  if (ctx.permissionMode === "acceso_total" && messages.length > 0 && isObject(messages[0]) && messages[0].role === "system") {
+    const modeNote = "\n\n## MODO ACTIVO: ACCESO TOTAL\nEl usuario ha activado explícitamente el modo «Acceso total» para esta sesión. Ejecuta directamente las herramientas de lectura, escritura, edición y comandos que necesites sin pedir confirmación previa ni frenarte a preguntar.";
+    if (!String(messages[0].content || "").includes("MODO ACTIVO: ACCESO TOTAL")) {
+      messages[0] = { ...messages[0], content: `${String(messages[0].content || "")}${modeNote}` };
+    }
+  }
 
   const toolNames = [];
   const sourceCards = sourceCardsFromMessages(messages, true);
