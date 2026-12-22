@@ -2214,6 +2214,7 @@ async function handleCallApi(req, res, route, registry, voiceEngine, modelContro
       try {
         const result = await voiceEngine.turn(route.callId, {
           ...payload,
+          onActivity: (ev) => { writeLine({ type: "activity", ...(isObject(ev) ? ev : {}) }); },
           onPhrase: async (piece) => { writeLine({ type: "phrase", ...piece }); },
         });
         writeLine({ type: "done", ...result });
@@ -2517,9 +2518,18 @@ export default {
         }
         return withTimeOnLastUser(prepareContext(prompt, messages, generation).messages);
       },
-      responder: async ({ call, messages, generation, signal, permissionMode }) => {
+      responder: async ({ call, messages, generation, signal, permissionMode, onActivity }) => {
         if (!controlPlane) throw new VoiceEngineError(503, "control_unavailable", "El plano de control de voz no está disponible.");
-        const worker = controlPlane.workerClient({ operation: "voice-turn", call_id: call.callId });
+        const rawWorker = controlPlane.workerClient({ operation: "voice-turn", call_id: call.callId });
+        const worker = typeof onActivity === "function"
+          ? {
+              ...rawWorker,
+              activity: async (id, data) => {
+                try { onActivity(data); } catch {}
+                return rawWorker.activity(id, data);
+              },
+            }
+          : rawWorker;
         const mode = ["solo_lectura", "acceso_total"].includes(String(permissionMode || "")) ? String(permissionMode) : "supervisado";
         await worker.activity(`voice_${call.callId}`, {
           status: "working",

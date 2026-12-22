@@ -74,6 +74,10 @@
         opacity: 0;
         z-index: 3;
       }
+      .mykos-avatar-layer-creating {
+        opacity: 0;
+        z-index: 3;
+      }
       .mykos-avatar-layer-speaking {
         opacity: 0;
         z-index: 4;
@@ -89,6 +93,7 @@
       @media (prefers-reduced-motion: no-preference) {
         .mykos-avatar-layer-listening,
         .mykos-avatar-layer-working,
+        .mykos-avatar-layer-creating,
         .mykos-avatar-layer-speaking,
         .mykos-avatar-layer-celebrating,
         .mykos-avatar-layer-waking {
@@ -108,6 +113,9 @@
       }
       .mykos-avatar-slot[data-avatar-mode="talk"]:not([data-avatar-state="thinking"]) .mykos-avatar-layer-working {
         opacity: 0 !important;
+      }
+      .mykos-avatar-slot[data-avatar-state="creating"] .mykos-avatar-layer-creating {
+        opacity: 1;
       }
       .mykos-avatar-slot[data-avatar-state="speaking"] .mykos-avatar-layer-speaking {
         opacity: 1;
@@ -161,6 +169,7 @@
         waking: options.clips?.waking || null,
         listening: options.clips?.listening || null,
         working: options.clips?.working || "/avatars/avatar_working.mp4",
+        creating: options.clips?.creating || null,
         speaking: options.clips?.speaking || "/avatars/avatar_speaking.mp4",
         celebrating: options.clips?.celebrating || null,
       },
@@ -194,6 +203,7 @@
     let wakingVideo = null;
     let listeningVideo = null;
     let workingVideo = null;
+    let creatingVideo = null;
     let speakingVideo = null;
     let celebratingVideo = null;
     let staticImg = null;
@@ -209,6 +219,7 @@
       wakingVideo = null;
       listeningVideo = null;
       workingVideo = null;
+      creatingVideo = null;
       speakingVideo = null;
       celebratingVideo = null;
       staticImg = null;
@@ -249,6 +260,13 @@
           slot.appendChild(listeningVideo);
         }
         slot.appendChild(workingVideo);
+        if (opts.clips.creating) {
+          creatingVideo = makeVideo(opts.clips.creating, opts.poster, "mykos-avatar-layer-creating", {
+            loop: true,
+            preload: "auto",
+          });
+          slot.appendChild(creatingVideo);
+        }
         slot.appendChild(speakingVideo);
         if (opts.clips.celebrating) {
           celebratingVideo = makeVideo(opts.clips.celebrating, opts.poster, "mykos-avatar-layer-celebrating", {
@@ -340,6 +358,7 @@
         safePause(wakingVideo);
         safePause(listeningVideo);
         safePause(workingVideo);
+        safePause(creatingVideo);
         safePause(speakingVideo);
         safePause(celebratingVideo);
         return;
@@ -350,7 +369,7 @@
           clearTimeout(crossfadePauseTimer);
           crossfadePauseTimer = null;
         }
-        const all = [idleVideo, wakingVideo, listeningVideo, workingVideo, speakingVideo, celebratingVideo];
+        const all = [idleVideo, wakingVideo, listeningVideo, workingVideo, creatingVideo, speakingVideo, celebratingVideo];
         let active = idleVideo;
         if (currentState === "waking" && wakingVideo) {
           active = wakingVideo;
@@ -358,6 +377,8 @@
           active = celebratingVideo;
         } else if (currentState === "speaking") {
           active = speakingVideo;
+        } else if (currentState === "creating") {
+          active = creatingVideo || workingVideo;
         } else if (currentState === "thinking") {
           active = workingVideo;
         } else if (currentState === "listening" && listeningVideo) {
@@ -400,7 +421,7 @@
     }
 
     function setState(nextState) {
-      const normalized = ["idle", "waking", "listening", "thinking", "speaking", "celebrating"].includes(nextState) ? nextState : "idle";
+      const normalized = ["idle", "waking", "listening", "thinking", "creating", "speaking", "celebrating"].includes(nextState) ? nextState : "idle";
       if (normalized === currentState) return;
       currentState = normalized;
       if (speakingVideo) {
@@ -511,6 +532,7 @@
         safePause(wakingVideo);
         safePause(listeningVideo);
         safePause(workingVideo);
+        safePause(creatingVideo);
         safePause(speakingVideo);
         safePause(celebratingVideo);
         slot.removeEventListener("pointerover", onPointerOver);

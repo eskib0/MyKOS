@@ -1765,7 +1765,7 @@ const MYKOS_CALL_AVATARS = [
   {
     id: "igorito",
     name: "Igorito",
-    subtitle: "Cian · 4 estados",
+    subtitle: "Cian · 6 estados",
     accent: "#00e5ff",
     tintRgb: "90, 182, 216",
     defaultVoice: "Igor",
@@ -1774,13 +1774,15 @@ const MYKOS_CALL_AVATARS = [
       idle: "/static/igorito_idle.mp4",
       waking: "/static/igorito_waking.mp4",
       working: "/static/igorito_working.mp4",
+      creating: "/static/igorito_creating.mp4",
+      celebrating: "/static/igorito_celebrating.mp4",
       speaking: "/static/igorito_speaking.mp4",
     },
   },
   {
     id: "igorita",
     name: "Igorita",
-    subtitle: "Rosa · 4 estados",
+    subtitle: "Rosa · 7 estados",
     accent: "#f45cb6",
     tintRgb: "244, 92, 182",
     defaultVoice: "Alba",
@@ -1788,7 +1790,10 @@ const MYKOS_CALL_AVATARS = [
     clips: {
       idle: "/static/igorita_idle.mp4",
       waking: "/static/igorita_waking.mp4",
+      listening: "/static/igorita_listening.mp4",
       working: "/static/igorita_working.mp4",
+      creating: "/static/igorita_creating.mp4",
+      celebrating: "/static/igorita_celebrating.mp4",
       speaking: "/static/igorita_speaking.mp4",
     },
   },
@@ -2681,15 +2686,15 @@ async function uploadFiles(files) {
 }
 
 function setVoiceButton(mode, detail = "") {
-  const active = ["connecting", "listening", "hearing", "thinking", "speaking"].includes(mode);
+  const active = ["connecting", "listening", "hearing", "thinking", "creating", "celebrating", "speaking"].includes(mode);
   elements.voiceInputButton.classList.toggle("recording", active);
-  elements.voiceInputButton.classList.toggle("speaking", mode === "thinking" || mode === "speaking");
+  elements.voiceInputButton.classList.toggle("speaking", ["thinking", "creating", "celebrating", "speaking"].includes(mode));
   elements.voiceInputButton.disabled = false;
   elements.voiceInputButton.setAttribute("aria-pressed", String(active));
-  elements.voiceInputLabel.textContent = mode === "connecting" ? "Conectando…" : mode === "thinking" ? "Pensando…" : state.localVoiceCall ? "Escuchando…" : "Voz";
+  elements.voiceInputLabel.textContent = mode === "connecting" ? "Conectando…" : mode === "creating" ? "Creando…" : mode === "celebrating" ? "¡Hecho!" : mode === "thinking" ? "Pensando…" : state.localVoiceCall ? "Escuchando…" : "Voz";
   elements.voiceInputButton.title = detail || (state.localVoiceCall ? "Micrófono abierto; clic para terminar" : "Hablar con MyKOS (Whisper local)");
   if (elements.voiceHangupButton) elements.voiceHangupButton.hidden = !state.localVoiceCall;
-  state.callVisualMode = ["connecting", "hearing", "thinking", "speaking"].includes(mode) ? mode : "listening";
+  state.callVisualMode = ["connecting", "hearing", "thinking", "creating", "celebrating", "speaking"].includes(mode) ? mode : "listening";
   if (elements.voiceCallStage) {
     elements.voiceCallStage.classList.toggle("listening", mode === "hearing");
     elements.voiceCallStage.classList.toggle("speaking", mode === "speaking");
@@ -2697,8 +2702,8 @@ function setVoiceButton(mode, detail = "") {
     updateVoiceCompactBar(state.callVisualMode);
     syncMuseCallAvatarMode(state.callVisualMode);
     if (state.localVoiceCall) {
-      elements.voiceCallStatus.textContent = mode === "connecting" ? "Conectando…" : mode === "hearing" ? "Te escucho" : mode === "thinking" ? "Trabajando…" : mode === "speaking" ? "Explicando" : "En llamada";
-      elements.voiceCallDetail.textContent = detail || (mode === "hearing" ? "Habla; al guardar silencio enviaré el turno automáticamente." : mode === "speaking" ? "Puedes interrumpirle hablando." : "El micrófono sigue abierto.");
+      elements.voiceCallStatus.textContent = mode === "connecting" ? "Conectando…" : mode === "hearing" ? "Te escucho" : mode === "creating" ? "Creando…" : mode === "celebrating" ? "¡Hecho!" : mode === "thinking" ? "Trabajando…" : mode === "speaking" ? "Explicando" : "En llamada";
+      elements.voiceCallDetail.textContent = detail || (mode === "hearing" ? "Habla; al guardar silencio enviaré el turno automáticamente." : mode === "creating" ? "Picando código o generando archivos en tu equipo…" : mode === "celebrating" ? "Tarea completada." : mode === "speaking" ? "Puedes interrumpirle hablando." : "El micrófono sigue abierto.");
     }
   }
 }
@@ -6513,9 +6518,18 @@ function syncMuseCallAvatarMode(mode) {
   if (mode === "speaking") {
     _museCallWaking = false;
     _museCallAvatar.setState("speaking");
+  } else if (mode === "creating") {
+    _museCallWaking = false;
+    _museCallAvatar.setState("creating");
+  } else if (mode === "celebrating") {
+    _museCallWaking = false;
+    _museCallAvatar.setState("celebrating");
   } else if (mode === "thinking") {
     _museCallWaking = false;
     _museCallAvatar.setState("thinking");
+  } else if (mode === "hearing") {
+    _museCallWaking = false;
+    _museCallAvatar.setState("listening");
   } else if (!_museCallWaking) {
     _museCallAvatar.setState("idle");
   }
@@ -6914,8 +6928,8 @@ async function submitAutomaticVoiceTurn(blob, mimeType) {
   }
 }
 
-/** Turno de voz en NDJSON: avisa de cada frase al llegar y devuelve el resultado de la línea final "done". */
-async function streamVoiceTurn(callId, body, signal, onPhrase) {
+/** Turno de voz en NDJSON: avisa de cada frase y actividad real al llegar, devolviendo la línea final "done". */
+async function streamVoiceTurn(callId, body, signal, onPhrase, onActivity = null) {
   const response = await fetch("/api/calls/" + encodeURIComponent(callId) + "/turn", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -6939,6 +6953,7 @@ async function streamVoiceTurn(callId, body, signal, onPhrase) {
     let line;
     try { line = JSON.parse(raw); } catch { return; }
     if (line.type === "phrase") onPhrase(line);
+    else if (line.type === "activity") onActivity?.(line);
     else if (line.type === "done") done = line;
     else if (line.type === "error") throw fail(line);
   };
@@ -6972,6 +6987,23 @@ async function sendLocalVoiceMessage(message, signal) {
     let streamedPhrases = 0;
     let assistantBubbleRow = null;
     let accumulatedText = "";
+    let didCreateWork = false;
+    let createStartedAt = 0;
+    let celebratedTurn = false;
+    const isCreationActivity = (ev) => {
+      const hay = `${ev?.tool || ""} ${ev?.phase || ""} ${ev?.label || ""} ${ev?.detail || ""}`.toLowerCase();
+      return /write_project_file|edit_project_file|save_cortex_note|generate_image|generate_video|run_powershell|escrib|editand|creand|generand|guardand|compiland|codigo|código/.test(hay);
+    };
+    const onVoiceActivity = (ev) => {
+      if (!state.localVoiceCall || state.localVoiceInterrupted || streamedPhrases > 0) return;
+      if (isCreationActivity(ev)) {
+        if (!didCreateWork) createStartedAt = Date.now();
+        didCreateWork = true;
+        setVoiceButton("creating", String(ev?.label || "Creando / picando código…"));
+      } else if (!didCreateWork && ev?.phase && ev.phase !== "done") {
+        setVoiceButton("thinking", String(ev?.label || "Trabajando…"));
+      }
+    };
     const enqueuePhrase = (piece) => {
       streamedPhrases += 1;
       const phraseText = String(piece?.phrase || "").trim();
@@ -6998,6 +7030,18 @@ async function sendLocalVoiceMessage(message, signal) {
       }
       playChain = playChain.then(async () => {
         if (playbackStopped || playbackError || state.localVoiceInterrupted || !state.localVoiceCall) { playbackStopped = true; return; }
+        if (didCreateWork && !celebratedTurn) {
+          celebratedTurn = true;
+          const remainCreate = Math.max(0, 2200 - (Date.now() - createStartedAt));
+          if (remainCreate > 0) {
+            setVoiceButton("creating", "Creando archivo / código…");
+            await new Promise((r) => setTimeout(r, remainCreate));
+            if (playbackStopped || state.localVoiceInterrupted || !state.localVoiceCall) { playbackStopped = true; return; }
+          }
+          setVoiceButton("celebrating", "¡Tarea completada!");
+          await new Promise((r) => setTimeout(r, 2000));
+          if (playbackStopped || state.localVoiceInterrupted || !state.localVoiceCall) { playbackStopped = true; return; }
+        }
         setVoiceButton("speaking", "MyKOS está hablando. Puedes interrumpirle hablando.");
         try {
           const played = prepared ? await playPreparedAudio(prepared) : await playVoiceAudioChunk(piece.audio);
@@ -7016,7 +7060,8 @@ async function sendLocalVoiceMessage(message, signal) {
         permission_mode: document.getElementById("permission-mode-select")?.value || "supervisado",
       },
       signal,
-      enqueuePhrase
+      enqueuePhrase,
+      onVoiceActivity
     );
     const answer = String(data.text || "").trim();
     if (answer) {
@@ -7060,12 +7105,18 @@ async function playInitialCallGreeting() {
   state.busy = true;
   state.localVoiceInterrupted = false;
   try {
-    setVoiceButton("speaking", "Iniciando voz de MyKOS…");
-    const ttsData = await api("/api/tts", {
+    // Sintetizamos el saludo en segundo plano mientras termina la animación de despertar (waking)
+    const ttsPromise = api("/api/tts", {
       method: "POST",
-      body: JSON.stringify({ text: greetingText }),
+      body: JSON.stringify({ text: greetingText, voice: getSelectedCallVoice() }),
     });
+    const wakeDeadline = Date.now() + 5200;
+    while (_museCallWaking && state.localVoiceCall && !state.localVoiceInterrupted && Date.now() < wakeDeadline) {
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    const ttsData = await ttsPromise;
     if (!state.localVoiceCall || state.localVoiceInterrupted) return;
+    setVoiceButton("speaking", "MyKOS te está saludando…");
     callTranscriptLine("assistant", greetingText);
     addBubble("assistant", greetingText, false, [], new Date().toISOString(), "", elements.model?.value || "");
     if (ttsData?.audio) {

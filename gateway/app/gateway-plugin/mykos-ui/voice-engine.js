@@ -289,14 +289,22 @@ export class VoiceCallEngine {
             speed: "fast",
             creativity: "balanced",
             think: false,
-            options: { num_ctx: 16384, num_predict: 512, temperature: 0.5 },
+            options: { num_ctx: 131072, num_predict: 32768, temperature: 0.5 },
           };
       const messages = this.contextBuilder
         ? await this.contextBuilder(messagesForVoice(sourceMessages), generation, call)
         : sourceMessages;
       if (!this.responder) throw new VoiceEngineError(503, "response_unavailable", "El motor de respuesta de voz no está disponible.");
       const permissionMode = ["solo_lectura", "acceso_total"].includes(String(input.permission_mode || "")) ? String(input.permission_mode) : "supervisado";
-      const response = await this.responder({ call: this.registry.get(call.callId), messages, generation, signal: controller.signal, turnId, permissionMode });
+      const response = await this.responder({
+        call: this.registry.get(call.callId),
+        messages,
+        generation,
+        signal: controller.signal,
+        turnId,
+        permissionMode,
+        onActivity: typeof input.onActivity === "function" ? input.onActivity : null,
+      });
       checkAbort(controller.signal);
       let text = unwrapAnswer(response?.proposal ?? response?.text ?? response?.content ?? response?.message?.content ?? "");
       const pending = response?.pending_action && isObject(response.pending_action) ? response.pending_action : null;
