@@ -242,6 +242,7 @@ from .web import (
     _web_fetch,
     _web_search,
 )
+from .panel_terminal import run_command as _panel_terminal_run_command
 
 
 def _prepare_rea_call_tool(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -547,6 +548,13 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
                     except OSError:
                         pass
             return rea_call_tool(t_name, t_args)
+        if name == "panel_terminal":
+            command = str(arguments.get("command", "") or "").strip()
+            if not command:
+                raise ToolError("Debes indicar el comando a ejecutar (command).")
+            timeout = float(arguments.get("timeout", 30.0) or 30.0)
+            exit_code, output = _panel_terminal_run_command(command, timeout=timeout)
+            return {"ok": exit_code == 0, "exit_code": exit_code, "output": output}
         return {"ok": False, "error": f"Herramienta desconocida: {name}"}
     except ToolError as error:
         return {"ok": False, "error": str(error)}

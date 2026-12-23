@@ -1308,6 +1308,28 @@ TOOL_SCHEMAS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "panel_terminal",
+            "description": "Ejecuta un comando en la terminal PTY del panel derecho de MyKOS. Permite ver en tiempo real los comandos que se ejecutan en la interfaz.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {
+                        "type": "string",
+                        "description": "Comando a ejecutar en la terminal del panel.",
+                    },
+                    "timeout": {
+                        "type": "integer",
+                        "description": "Tiempo máximo de espera en segundos (por defecto 30).",
+                    },
+                },
+                "required": ["command"],
+                "additionalProperties": False,
+            },
+        },
+    },
 ]
 
 
@@ -1634,6 +1656,11 @@ def tool_catalog() -> list[dict[str, str]]:
             "name": "swarm_save_cortex",
             "description": "Guarda el informe completo del Swarm (o un mensaje #seq) en MyKOS Cortex.",
             "scope": "Escritura local · MyKOS Cortex + Swarm",
+        },
+        {
+            "name": "panel_terminal",
+            "description": "Ejecuta un comando en la terminal PTY del panel derecho de MyKOS.",
+            "scope": "Ejecución local · terminal del panel · requiere aprobación",
         },
     ]
 
