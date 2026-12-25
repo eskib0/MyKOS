@@ -8,7 +8,7 @@
   <title>MyKOS · MyKOS</title>
   <link rel="icon" type="image/jpeg" href="/static/logo-mykos.jpg?v=20260924-1">
   <link rel="stylesheet" href="/static/xterm.min.css">
-  <link rel="stylesheet" href="/static/styles.css?v=20261225-chatnav">
+  <link rel="stylesheet" href="/static/styles.css?v=20261225-mesh">
 </head>
 <body>
   <div class="app-shell">
@@ -1538,9 +1538,71 @@
           <!-- Pestaña 4: Dispositivos -->
           <div id="nodes-page" class="settings-tab-panel">
             <div class="settings-tab-header">
-              <p class="settings-hint">Estado del PC y nodos propios emparejados en red local.</p>
+              <p class="settings-hint">Estado del PC, red cifrada MyKOS a MyKOS y nodos propios emparejados en red local.</p>
               <button id="nodes-refresh" class="text-button" type="button">Actualizar</button>
             </div>
+
+            <!-- Bloque Red MyKOS a MyKOS (mykos-mesh · Fase 1 Modo Espejo) -->
+            <section id="mesh-panel" class="nodes-panel mesh-panel">
+              <div class="section-heading">
+                <span>🕸️ Red MyKOS a MyKOS (Túnel Noise + mDNS)</span>
+                <div class="mesh-header-badges">
+                  <span id="mesh-server-badge" class="mesh-badge off">Servidor: OFF</span>
+                  <span id="mesh-mirror-badge" class="mesh-badge off">Espejo: OFF</span>
+                </div>
+              </div>
+
+              <div class="mesh-identity-bar">
+                <div class="mesh-identity-meta">
+                  <span id="mesh-identity-summary">Comprobando identidad local…</span>
+                </div>
+                <div class="mesh-invite-row">
+                  <input id="mesh-invite-code" class="mesh-input mono" type="text" readonly placeholder="Sin código todavía — pulsa Inicializar" aria-label="Código de invitación de tu malla" />
+                  <button id="mesh-copy-invite" class="text-button" type="button" title="Copiar código de invitación">Copiar</button>
+                  <button id="mesh-init-btn" class="text-button" type="button" title="Crear nueva identidad y código de malla">Inicializar</button>
+                </div>
+                <div class="mesh-join-row">
+                  <input id="mesh-join-input" class="mesh-input mono" type="text" placeholder="Pegar código mykos-mesh1… para unirte a otra torre" autocomplete="off" spellcheck="false" />
+                  <button id="mesh-join-btn" class="text-button" type="button">Unirse a malla</button>
+                </div>
+              </div>
+
+              <div class="mesh-roles-grid">
+                <div class="mesh-role-card">
+                  <div class="mesh-role-title">🖥️ Modo Servidor (Torre / GPU)</div>
+                  <p class="mesh-role-desc">Comparte tu motor local por túnel cifrado <code>Noise_XXpsk3</code> en la LAN.</p>
+                  <label class="mesh-field-label" for="mesh-upstream-select">Motor local a compartir</label>
+                  <select id="mesh-upstream-select" class="mesh-select">
+                    <option value="http://127.0.0.1:11434">Ollama (:11434)</option>
+                    <option value="http://127.0.0.1:9931">llama.cpp CUDA (:9931)</option>
+                    <option value="http://127.0.0.1:18080">Strata CUDA (:18080)</option>
+                    <option value="http://127.0.0.1:18081">Avalon CUDA MoE (:18081)</option>
+                  </select>
+                  <div class="mesh-role-actions">
+                    <button id="mesh-server-toggle" class="primary-button mesh-action-btn" type="button">▶ Activar Servidor</button>
+                  </div>
+                  <div id="mesh-server-detail" class="mesh-detail-line">Detenido</div>
+                </div>
+
+                <div class="mesh-role-card">
+                  <div class="mesh-role-title">💻 Modo Espejo (Portátil / Cliente)</div>
+                  <p class="mesh-role-desc">Usa tus herramientas locales aquí y envía solo la inferencia cifrada a la torre.</p>
+                  <label class="mesh-field-label" for="mesh-peer-input">Servidor destino (opcional: automático por mDNS)</label>
+                  <div class="mesh-peer-row">
+                    <input id="mesh-peer-input" class="mesh-input mono" type="text" placeholder="Auto por mDNS (ej. 192.168.1.33:19420)" autocomplete="off" spellcheck="false" />
+                    <button id="mesh-discover-btn" class="text-button" type="button" title="Buscar nodos en la red local">🔍 Buscar</button>
+                  </div>
+                  <div id="mesh-discovered-list" class="mesh-discovered-list" hidden></div>
+                  <div class="mesh-role-actions">
+                    <button id="mesh-mirror-toggle" class="primary-button mesh-action-btn" type="button">▶ Conectar Espejo</button>
+                  </div>
+                  <div id="mesh-mirror-detail" class="mesh-detail-line">Desconectado</div>
+                </div>
+              </div>
+
+              <div id="mesh-feedback" class="mesh-feedback" hidden></div>
+            </section>
+
             <div class="nodes-page-content">
               <section class="nodes-panel">
                 <div class="section-heading"><span>Nodos registrados</span><span id="nodes-count" class="section-count">0</span></div>
@@ -1634,7 +1696,7 @@
   <script src="/static/muse-avatar.js?v=20261220-1"></script>
   <script src="/static/xterm.min.js"></script>
   <script src="/static/xterm-addon-fit.min.js"></script>
-  <script src="/static/app.js?v=20261225-chatnav"></script>
+  <script src="/static/app.js?v=20261225-mesh"></script>
 </body>
 </html>
 

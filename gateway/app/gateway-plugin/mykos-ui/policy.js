@@ -411,6 +411,55 @@ export const POLICY_TABLE = [
     },
   },
 
+  // Red cifrada MyKOS a MyKOS (mykos-mesh · Fase 1 Modo Espejo).
+  {
+    method: "GET", path: "/api/mesh/status", group: "nodes",
+    body: "none", limits: { concurrent: 6, perMinute: 180 },
+  },
+  {
+    method: "POST", path: "/api/mesh/init", group: "nodes",
+    body: "json", maxBytes: 4096, limits: { concurrent: 2, perMinute: 30 },
+    fields: {
+      name: { type: "string", max: 64 },
+      join_code: { type: "string", max: 128 },
+      force: { type: "boolean" },
+    },
+  },
+  {
+    method: "POST", path: "/api/mesh/server/start", group: "nodes",
+    body: "json", maxBytes: 4096, limits: { concurrent: 2, perMinute: 30 },
+    fields: {
+      upstream: { type: "string", max: 128 },
+      bind: { type: "string", max: 80 },
+    },
+  },
+  {
+    method: "POST", path: "/api/mesh/server/stop", group: "nodes",
+    body: "json", maxBytes: 1024, limits: { concurrent: 2, perMinute: 30 },
+    fields: {},
+  },
+  {
+    method: "POST", path: "/api/mesh/mirror/start", group: "nodes",
+    body: "json", maxBytes: 4096, limits: { concurrent: 2, perMinute: 30 },
+    fields: {
+      peer: { type: "string", max: 80 },
+      listen: { type: "string", max: 80 },
+      timeout: { type: "number", min: 1, max: 10 },
+    },
+  },
+  {
+    method: "POST", path: "/api/mesh/mirror/stop", group: "nodes",
+    body: "json", maxBytes: 1024, limits: { concurrent: 2, perMinute: 30 },
+    fields: {},
+  },
+  {
+    method: "POST", path: "/api/mesh/discover", group: "nodes",
+    body: "json", maxBytes: 1024, limits: { concurrent: 2, perMinute: 30 },
+    fields: {
+      timeout: { type: "number", min: 1, max: 8 },
+    },
+  },
+
   // Motor nativo multi-agente MyKOS Swarm.
   {
     method: "GET", path: "/api/swarm/status", group: "swarm",

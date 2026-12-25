@@ -1,0 +1,32 @@
+[package]
+name = "mykos-mesh"
+version = "0.1.0"
+edition = "2021"
+description = "Motor Rust aislado de red cifrada MyKOS a MyKOS (Fase 1: Modo Espejo con Noise + mDNS)"
+license = "MIT"
+
+[dependencies]
+anyhow = "1.0"
+axum = "0.8"
+base64 = "0.22"
+blake2 = "0.10"
+bytes = "1.10"
+clap = { version = "4.5", features = ["derive"] }
+futures-util = "0.3"
+hex = "0.4"
+mdns-sd = "0.13"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "rustls-tls"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+snow = "0.9"
+tokio = { version = "1.43", features = ["full"] }
+tokio-stream = "0.1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

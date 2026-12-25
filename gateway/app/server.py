@@ -114,6 +114,16 @@ from avalon import (
     avalon_model_catalog,
     avalon_status,
 )
+from mesh_manager import (
+    mesh_discover,
+    mesh_init,
+    mesh_model_catalog,
+    mesh_start_mirror,
+    mesh_start_server,
+    mesh_status,
+    mesh_stop_mirror,
+    mesh_stop_server,
+)
 from llamacpp import (
     ensure_llamacpp_model,
     llamacpp_chat_request,
@@ -1875,6 +1885,10 @@ def get_model_catalog() -> tuple[list[dict[str, Any]], str]:
     try:
         models.extend(avalon_model_catalog())
     except Exception as error:
+        pass
+    try:
+        models.extend(mesh_model_catalog())
+    except Exception:
         pass
     claude = claude_model_summary()
     if claude and claude.get("chat_capable"):
@@ -4504,6 +4518,13 @@ class MyKOSHandler(BaseHTTPRequestHandler):
                 return
             self.send_json({"ok": True, "status": local_status()})
             return
+        if path == "/mykos-control/mesh/status":
+            token = self.headers.get("X-MyKOS-Control-Token", "").strip()
+            if not (MYKOS_CONTROL_TOKEN and hmac.compare_digest(token.encode("utf-8"), MYKOS_CONTROL_TOKEN.encode("utf-8"))):
+                self.send_json({"ok": False, "error": "Plano de control no autorizado."}, status=403)
+                return
+            self.send_json(mesh_status())
+            return
         if path == "/mykos-control/swarm/status":
             token = self.headers.get("X-MyKOS-Control-Token", "").strip()
             if not (MYKOS_CONTROL_TOKEN and hmac.compare_digest(token.encode("utf-8"), MYKOS_CONTROL_TOKEN.encode("utf-8"))):
@@ -4825,6 +4846,36 @@ class MyKOSHandler(BaseHTTPRequestHandler):
                     )
                 status_code = 200 if result.get("ok", True) else 400
                 self.send_json(result, status=status_code)
+                return
+            if path in {
+                "/mykos-control/mesh/init",
+                "/mykos-control/mesh/server/start",
+                "/mykos-control/mesh/server/stop",
+                "/mykos-control/mesh/mirror/start",
+                "/mykos-control/mesh/mirror/stop",
+                "/mykos-control/mesh/discover",
+            }:
+                token = self.headers.get("X-MyKOS-Control-Token", "").strip()
+                if not (MYKOS_CONTROL_TOKEN and hmac.compare_digest(token.encode("utf-8"), MYKOS_CONTROL_TOKEN.encode("utf-8"))):
+                    self.send_json({"ok": False, "error": "Plano de control no autorizado."}, status=403)
+                    return
+                payload = self.read_json()
+                try:
+                    if path == "/mykos-control/mesh/init":
+                        result = mesh_init(payload)
+                    elif path == "/mykos-control/mesh/server/start":
+                        result = mesh_start_server(payload)
+                    elif path == "/mykos-control/mesh/server/stop":
+                        result = mesh_stop_server()
+                    elif path == "/mykos-control/mesh/mirror/start":
+                        result = mesh_start_mirror(payload)
+                    elif path == "/mykos-control/mesh/mirror/stop":
+                        result = mesh_stop_mirror()
+                    else:
+                        result = mesh_discover(payload)
+                    self.send_json(result, status=200)
+                except Exception as err:
+                    self.send_json({"ok": False, "error": str(err)}, status=400)
                 return
             if path == "/mykos-control/models-catalog":
                 token = self.headers.get("X-MyKOS-Control-Token", "").strip()

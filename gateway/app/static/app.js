@@ -193,6 +193,23 @@ const elements = {
   nodesRefresh: document.querySelector("#nodes-refresh"),
   nodesCount: document.querySelector("#nodes-count"),
   nodesList: document.querySelector("#nodes-list"),
+  meshServerBadge: document.querySelector("#mesh-server-badge"),
+  meshMirrorBadge: document.querySelector("#mesh-mirror-badge"),
+  meshIdentitySummary: document.querySelector("#mesh-identity-summary"),
+  meshInviteCode: document.querySelector("#mesh-invite-code"),
+  meshCopyInvite: document.querySelector("#mesh-copy-invite"),
+  meshInitBtn: document.querySelector("#mesh-init-btn"),
+  meshJoinInput: document.querySelector("#mesh-join-input"),
+  meshJoinBtn: document.querySelector("#mesh-join-btn"),
+  meshUpstreamSelect: document.querySelector("#mesh-upstream-select"),
+  meshServerToggle: document.querySelector("#mesh-server-toggle"),
+  meshServerDetail: document.querySelector("#mesh-server-detail"),
+  meshPeerInput: document.querySelector("#mesh-peer-input"),
+  meshDiscoverBtn: document.querySelector("#mesh-discover-btn"),
+  meshDiscoveredList: document.querySelector("#mesh-discovered-list"),
+  meshMirrorToggle: document.querySelector("#mesh-mirror-toggle"),
+  meshMirrorDetail: document.querySelector("#mesh-mirror-detail"),
+  meshFeedback: document.querySelector("#mesh-feedback"),
   userProfileForm: document.querySelector("#user-profile-form"),
   userProfileName: document.querySelector("#user-profile-name"),
   userProfileLocation: document.querySelector("#user-profile-location"),
@@ -921,7 +938,258 @@ async function loadNodes() {
   } finally {
     state.nodesPollInFlight = false;
   }
+  void loadMeshStatus();
 }
+
+const _meshUiState = {
+  data: null,
+  busy: false,
+  initialized: false,
+};
+
+function setMeshFeedback(message = "", isError = false) {
+  if (!elements.meshFeedback) return;
+  if (!message) {
+    elements.meshFeedback.hidden = true;
+    elements.meshFeedback.textContent = "";
+    elements.meshFeedback.classList.remove("error");
+    return;
+  }
+  elements.meshFeedback.hidden = false;
+  elements.meshFeedback.textContent = message;
+  elements.meshFeedback.classList.toggle("error", Boolean(isError));
+}
+
+function renderMeshStatus(data) {
+  _meshUiState.data = data;
+  if (!elements.meshIdentitySummary) return;
+
+  if (!data?.binary_available) {
+    elements.meshIdentitySummary.textContent = "Binario mykos-mesh no compilado aún (ejecuta cargo build --release en mesh/).";
+    if (elements.meshServerToggle) elements.meshServerToggle.disabled = true;
+    if (elements.meshMirrorToggle) elements.meshMirrorToggle.disabled = true;
+    return;
+  }
+
+  const id = data.identity || {};
+  if (id.exists) {
+    elements.meshIdentitySummary.textContent = `Nodo: ${id.node_name || "—"} · Etiqueta LAN: ${id.mesh_tag || "—"} · Huella X25519: ${id.public_fingerprint || "—"}`;
+    if (elements.meshInviteCode) elements.meshInviteCode.value = id.invite_code || "";
+  } else {
+    elements.meshIdentitySummary.textContent = "Sin identidad mykos-mesh todavía. Pulsa «Inicializar» o pega un código para unirte.";
+    if (elements.meshInviteCode) elements.meshInviteCode.value = "";
+  }
+
+  const srv = data.server || {};
+  const srvOn = Boolean(srv.running);
+  if (elements.meshServerBadge) {
+    elements.meshServerBadge.textContent = srvOn ? "Servidor: ON" : "Servidor: OFF";
+    elements.meshServerBadge.classList.toggle("on", srvOn);
+    elements.meshServerBadge.classList.toggle("off", !srvOn);
+  }
+  if (elements.meshServerToggle) {
+    elements.meshServerToggle.textContent = srvOn ? "⏹ Detener Servidor" : "▶ Activar Servidor";
+    elements.meshServerToggle.classList.toggle("is-active", srvOn);
+    elements.meshServerToggle.disabled = _meshUiState.busy;
+  }
+  if (elements.meshServerDetail) {
+    elements.meshServerDetail.textContent = srvOn
+      ? `Activo en ${srv.bind || "0.0.0.0:19420"} → ${srv.upstream || "motor local"} (anunciado por mDNS)`
+      : "Detenido";
+  }
+
+  const mir = data.mirror || {};
+  const mirOn = Boolean(mir.running);
+  const tel = mir.telemetry || null;
+  if (elements.meshMirrorBadge) {
+    elements.meshMirrorBadge.textContent = mirOn ? "Espejo: ON" : "Espejo: OFF";
+    elements.meshMirrorBadge.classList.toggle("on", mirOn);
+    elements.meshMirrorBadge.classList.toggle("off", !mirOn);
+  }
+  if (elements.meshMirrorToggle) {
+    elements.meshMirrorToggle.textContent = mirOn ? "⏹ Desconectar Espejo" : "▶ Conectar Espejo";
+    elements.meshMirrorToggle.classList.toggle("is-active", mirOn);
+    elements.meshMirrorToggle.disabled = _meshUiState.busy;
+  }
+  if (elements.meshMirrorDetail) {
+    if (mirOn) {
+      const peerStr = tel?.peer || mir.peer || "LAN";
+      const reqs = Number(tel?.requests_total || 0);
+      const rxKb = ((Number(tel?.bytes_rx || 0)) / 1024).toFixed(1);
+      elements.meshMirrorDetail.textContent = `Conectado a ${peerStr} · ${reqs} pet. · ${rxKb} KB cifrados · Modelos mesh/* disponibles en el chat`;
+    } else {
+      elements.meshMirrorDetail.textContent = "Desconectado";
+    }
+  }
+}
+
+async function loadMeshStatus() {
+  if (!elements.meshIdentitySummary) return;
+  try {
+    const data = await api("/api/mesh/status");
+    renderMeshStatus(data);
+  } catch (err) {
+    setMeshFeedback(`No se pudo consultar mykos-mesh: ${err.message}`, true);
+  }
+}
+
+function initMeshUiEvents() {
+  if (_meshUiState.initialized || !elements.meshServerToggle) return;
+  _meshUiState.initialized = true;
+
+  elements.meshCopyInvite?.addEventListener("click", async () => {
+    const code = (elements.meshInviteCode?.value || "").trim();
+    if (!code) {
+      setMeshFeedback("Primero inicializa la identidad para generar el código de invitación.", true);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(code);
+      setMeshFeedback("Código de invitación copiado al portapapeles.");
+    } catch {
+      elements.meshInviteCode?.select();
+      setMeshFeedback("Selecciona y copia el código manualmente.");
+    }
+  });
+
+  elements.meshInitBtn?.addEventListener("click", async () => {
+    _meshUiState.busy = true;
+    setMeshFeedback("Generando identidad criptográfica X25519…");
+    try {
+      const exists = Boolean(_meshUiState.data?.identity?.exists);
+      if (exists && !window.confirm("Ya existe una identidad mykos-mesh. ¿Regenerar clave y crear una malla nueva?")) {
+        setMeshFeedback("");
+        return;
+      }
+      const data = await api("/api/mesh/init", {
+        method: "POST",
+        body: JSON.stringify({ force: exists }),
+      });
+      renderMeshStatus(data);
+      setMeshFeedback("Identidad creada correctamente. Copia el código para unir otro equipo.");
+    } catch (err) {
+      setMeshFeedback(err.message, true);
+    } finally {
+      _meshUiState.busy = false;
+      if (_meshUiState.data) renderMeshStatus(_meshUiState.data);
+    }
+  });
+
+  elements.meshJoinBtn?.addEventListener("click", async () => {
+    const code = (elements.meshJoinInput?.value || "").trim();
+    if (!code.startsWith("mykos-mesh1")) {
+      setMeshFeedback("El código debe empezar por mykos-mesh1…", true);
+      return;
+    }
+    _meshUiState.busy = true;
+    setMeshFeedback("Uniéndose a la malla cifrada…");
+    try {
+      const data = await api("/api/mesh/init", {
+        method: "POST",
+        body: JSON.stringify({ join_code: code, force: true }),
+      });
+      if (elements.meshJoinInput) elements.meshJoinInput.value = "";
+      renderMeshStatus(data);
+      setMeshFeedback("Unido a la malla correctamente. Ahora pulsa «Conectar Espejo».");
+    } catch (err) {
+      setMeshFeedback(err.message, true);
+    } finally {
+      _meshUiState.busy = false;
+      if (_meshUiState.data) renderMeshStatus(_meshUiState.data);
+    }
+  });
+
+  elements.meshServerToggle?.addEventListener("click", async () => {
+    const running = Boolean(_meshUiState.data?.server?.running);
+    _meshUiState.busy = true;
+    renderMeshStatus(_meshUiState.data);
+    setMeshFeedback(running ? "Deteniendo servidor mykos-mesh…" : "Arrancando servidor cifrado en la LAN…");
+    try {
+      const data = running
+        ? await api("/api/mesh/server/stop", { method: "POST", body: JSON.stringify({}) })
+        : await api("/api/mesh/server/start", {
+            method: "POST",
+            body: JSON.stringify({ upstream: elements.meshUpstreamSelect?.value || "http://127.0.0.1:11434" }),
+          });
+      renderMeshStatus(data);
+      setMeshFeedback(running ? "Servidor mykos-mesh detenido." : "Servidor mykos-mesh activo y anunciado por mDNS.");
+    } catch (err) {
+      setMeshFeedback(err.message, true);
+    } finally {
+      _meshUiState.busy = false;
+      if (_meshUiState.data) renderMeshStatus(_meshUiState.data);
+    }
+  });
+
+  elements.meshDiscoverBtn?.addEventListener("click", async () => {
+    if (elements.meshDiscoverBtn) elements.meshDiscoverBtn.disabled = true;
+    setMeshFeedback("Buscando nodos mykos-mesh en la red local (mDNS)…");
+    try {
+      const res = await api("/api/mesh/discover", {
+        method: "POST",
+        body: JSON.stringify({ timeout: 3 }),
+      });
+      const peers = Array.isArray(res.peers) ? res.peers : [];
+      if (elements.meshDiscoveredList) {
+        elements.meshDiscoveredList.replaceChildren();
+        if (!peers.length) {
+          elements.meshDiscoveredList.hidden = true;
+          setMeshFeedback("No se encontraron servidores mykos-mesh activos en la LAN.");
+        } else {
+          elements.meshDiscoveredList.hidden = false;
+          for (const p of peers) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "mesh-peer-chip";
+            btn.textContent = `${p.matches_mesh ? "✅" : "⚠️"} ${p.node_name} (${p.addr}) · ${p.matches_mesh ? "tu malla" : "otra malla"}`;
+            btn.addEventListener("click", () => {
+              if (elements.meshPeerInput) elements.meshPeerInput.value = p.addr;
+              setMeshFeedback(`Servidor seleccionado: ${p.node_name} (${p.addr}). Pulsa «Conectar Espejo».`);
+            });
+            elements.meshDiscoveredList.appendChild(btn);
+          }
+          setMeshFeedback(`Encontrados ${peers.length} nodo(s) en la LAN.`);
+        }
+      }
+    } catch (err) {
+      setMeshFeedback(err.message, true);
+    } finally {
+      if (elements.meshDiscoverBtn) elements.meshDiscoverBtn.disabled = false;
+    }
+  });
+
+  elements.meshMirrorToggle?.addEventListener("click", async () => {
+    const running = Boolean(_meshUiState.data?.mirror?.running);
+    _meshUiState.busy = true;
+    renderMeshStatus(_meshUiState.data);
+    setMeshFeedback(running ? "Desconectando Modo Espejo…" : "Conectando Modo Espejo (descubriendo por mDNS y abriendo túnel Noise)…");
+    try {
+      const peer = (elements.meshPeerInput?.value || "").trim();
+      const data = running
+        ? await api("/api/mesh/mirror/stop", { method: "POST", body: JSON.stringify({}) })
+        : await api("/api/mesh/mirror/start", {
+            method: "POST",
+            body: JSON.stringify(peer ? { peer } : { timeout: 4 }),
+          });
+      renderMeshStatus(data);
+      setMeshFeedback(
+        running
+          ? "Modo Espejo desconectado."
+          : "Modo Espejo conectado. Los modelos mesh/* ya están disponibles en el selector del chat.",
+      );
+      if (typeof loadModels === "function") {
+        void loadModels();
+      }
+    } catch (err) {
+      setMeshFeedback(err.message, true);
+    } finally {
+      _meshUiState.busy = false;
+      if (_meshUiState.data) renderMeshStatus(_meshUiState.data);
+    }
+  });
+}
+
+initMeshUiEvents();
 
 function setPage(page) {
   const cortex = page === "cortex";

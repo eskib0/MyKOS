@@ -871,6 +871,7 @@ function resolveConfig(api) {
     llamaUrl: String(modelRaw.llamaUrl || process.env.MYKOS_LLAMA_CPP_URL || "http://127.0.0.1:9931").replace(/\/+$/, ""),
     strataUrl: String(modelRaw.strataUrl || process.env.MYKOS_STRATA_URL || process.env.STRATA_URL || "http://127.0.0.1:18080").replace(/\/+$/, ""),
     avalonUrl: String(modelRaw.avalonUrl || process.env.MYKOS_AVALON_URL || process.env.AVALON_URL || "http://127.0.0.1:18081").replace(/\/+$/, ""),
+    meshUrl: String(modelRaw.meshUrl || process.env.MYKOS_MESH_URL || "http://127.0.0.1:19421").replace(/\/+$/, ""),
     ollamaUrl: String(modelRaw.ollamaUrl || process.env.OLLAMA_URL || "http://127.0.0.1:11434").replace(/\/+$/, ""),
     llamaExe: String(modelRaw.llamaExe || process.env.MYKOS_LLAMA_CPP_EXE || resolvedDefaultLlamaBin),
     llamaModel: String(modelRaw.llamaModel || process.env.MYKOS_LLAMA_CPP_MODEL || defaultLlamaModel),
@@ -1387,6 +1388,9 @@ class ModelController {
     if (provider === "avalon") {
       await this.ensureAvalon();
       return this.upstream(this.config.avalonUrl, payload, 900_000, signal);
+    }
+    if (provider === "mesh") {
+      return this.upstream(this.config.meshUrl, payload, 900_000, signal);
     }
     if (provider === "strata") {
       await this.ensureStrata();
@@ -3847,7 +3851,7 @@ export default {
               });
               const toolMsg = toolMessageForResult(actionResult, Boolean(record.supports_vision), String(record.tool_name || action.kind || ""));
               const lastMsg = messages.at(-1);
-              if ((model === "mykos-cuda" || model.startsWith("llama_cpp/") || model.startsWith("llamacpp/") || model.startsWith("strata/") || model.startsWith("avalon/")) && Array.isArray(lastMsg?.tool_calls) && lastMsg.tool_calls[0]?.id) {
+              if ((model === "mykos-cuda" || model.startsWith("llama_cpp/") || model.startsWith("llamacpp/") || model.startsWith("strata/") || model.startsWith("avalon/") || model.startsWith("mesh/")) && Array.isArray(lastMsg?.tool_calls) && lastMsg.tool_calls[0]?.id) {
                 toolMsg.tool_call_id = String(lastMsg.tool_calls[0].id);
               }
               messages.push(toolMsg);
@@ -4222,6 +4226,13 @@ export default {
           let internalPath = workerPath;
           if (apiPath === "/api/benchmark") internalPath = "/mykos-control/benchmark";
           else if (apiPath === "/api/nodes/heartbeat") internalPath = "/mykos-control/nodes/heartbeat";
+          else if (apiPath === "/api/mesh/status") internalPath = "/mykos-control/mesh/status";
+          else if (apiPath === "/api/mesh/init") internalPath = "/mykos-control/mesh/init";
+          else if (apiPath === "/api/mesh/server/start") internalPath = "/mykos-control/mesh/server/start";
+          else if (apiPath === "/api/mesh/server/stop") internalPath = "/mykos-control/mesh/server/stop";
+          else if (apiPath === "/api/mesh/mirror/start") internalPath = "/mykos-control/mesh/mirror/start";
+          else if (apiPath === "/api/mesh/mirror/stop") internalPath = "/mykos-control/mesh/mirror/stop";
+          else if (apiPath === "/api/mesh/discover") internalPath = "/mykos-control/mesh/discover";
           else if (apiPath === "/api/uploads") internalPath = "/mykos-control/uploads";
           else if (apiPath === "/api/swarm/status") internalPath = `/mykos-control/swarm/status${apiUrl.search || ""}`;
           else if (apiPath === "/api/swarm/title") internalPath = "/mykos-control/swarm/title";

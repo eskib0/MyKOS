@@ -508,6 +508,24 @@ async function callModel(deps, ctx, messages, options) {
       durationMs,
     };
   }
+  if (ctx.useMesh) {
+    const cleanModel = ctx.model.startsWith("mesh/") ? ctx.model.slice("mesh/".length) : ctx.model;
+    const result = await deps.model.request("mesh", llamaPayload(messages, ctx.conversationId, ctx.generation, ctx.toolSchemas, cleanModel), ctx.signal);
+    const durationMs = Date.now() - started;
+    const choice = isObject(result?.choices?.[0]) ? result.choices[0] : {};
+    let msg = isObject(choice.message) ? { ...choice.message } : {};
+    if (msg.content === null || msg.content === undefined || !String(msg.content).trim()) {
+      if (msg.reasoning_content) {
+        msg.content = msg.reasoning_content;
+      }
+    }
+    return {
+      result,
+      responseMessage: msg,
+      doneReason: text(choice.finish_reason ?? "stop"),
+      durationMs,
+    };
+  }
   if (ctx.useLlama) {
     const cleanModel = ctx.model.startsWith("llama_cpp/")
       ? ctx.model.slice("llama_cpp/".length)
@@ -854,12 +872,14 @@ export async function runChatLoop(input, deps) {
   const sensitiveTools = new Set(Array.isArray(catalog?.sensitive) ? catalog.sensitive : []);
   const isStrata = model.startsWith("strata/") || model === "strata";
   const isAvalon = model.startsWith("avalon/") || model === "avalon";
+  const isMesh = model.startsWith("mesh/") || model === "mesh";
   const isLlama = model.startsWith("llama_cpp/") || model.startsWith("llamacpp/") || model === LLAMA_MODEL_NAME;
-  const isOpenAiFormat = isStrata || isLlama || isAvalon;
+  const isOpenAiFormat = isStrata || isLlama || isAvalon || isMesh;
   const ctx = {
     model,
     useStrata: isStrata,
     useAvalon: isAvalon,
+    useMesh: isMesh,
     useLlama: isLlama,
     isOpenAiFormat,
     conversationId: text(input.conversation_id).trim(),
