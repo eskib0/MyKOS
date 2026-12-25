@@ -84,7 +84,7 @@ flowchart LR
     Worker <--> Swarm["MyKOS Swarm (swarm_engine.py)\n• Tablón #seq + @menciones + @all\n• Híbrido: Paralelo Nube + Lock GPU Local\n• 7 Plantillas + Reportes a Cortex"]
     Worker <--> Cortex["MyKOS Cortex (cortex.py)\n• Bóveda Markdown Soberana\n• Grafo D3 60fps + Auto-sync\n• Camino Único de Memoria"]
     Worker <--> CloudProviders["Proveedores Remotos (OAuth + API Key)\n• OpenAI Codex / Realtime / API\n• Claude OAuth / Anthropic API\n• Amazon Bedrock (AWS Login / API)\n• Qwen Code CLI / Qwen Plus\n• Meta AI (Llama 4 DGW / API)\n• Grok OAuth / Mistral / Gemini / NVIDIA / OpenRouter"]
-    Worker <--> LocalVoice["Motores Multimedia Locales\n• ComfyUI FLUX.1 / Wan 2.1 + Pollinations\n• Whisper (STT) + Phonon-40M-ES (Igor / Alba · 0 VRAM) / Chatterbox / Kokoro"]
+    Worker <--> LocalVoice["Motores Multimedia Locales\n• ComfyUI FLUX.1 / Wan 2.1 + Pollinations\n• speech.cpp Qwen3-ASR 0.6B (STT) + Phonon-40M-ES (Igor / Alba) · 0 VRAM"]
 ```
 
 1. **Frontera Única y Política Firmada:** El navegador solo se comunica con el Gateway (`127.0.0.1:3210`). Toda petición pasa primero por [`routes.js`](gateway/app/gateway-plugin/mykos-ui/routes.js) (129 rutas clasificadas por dominio y nivel de riesgo: `read`, `write`, `sensitive`) y por [`policy.js`](gateway/app/gateway-plugin/mykos-ui/policy.js) (66 políticas HMAC que validan esquemas JSON, aplican límites de concurrencia/ritmo por minuto y adjuntan la cabecera firmada `X-MyKOS-Gateway-Decision`).
@@ -135,7 +135,7 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | **MyKOS Cortex (Grafo y Memoria)** | **Indexador Markdown + Grafo D3 + Búsqueda Multicapa** | [`cortex.py`](gateway/app/cortex.py), [`cortex_tools.py`](gateway/app/tools/cortex_tools.py) | **Camino único de memoria** sobre tu bóveda Cortex nativa en `~/.mykos/cortex`. Indexa `[[wikilinks]]`, `#etiquetas` y metadatos YAML con auto-sincronización en tiempo real (`mtime`/`size`), grafo visual interactivo y herramientas unificadas (`search_cortex`, `read_cortex_note`, `save_cortex_note`). |
 | **Generación de Imágenes y Vídeo** | **ComfyUI Local (FLUX.1 / Wan 2.1) + Pollinations.ai** | [`media.py`](gateway/app/media.py), [`chat-loop.js`](gateway/app/gateway-plugin/mykos-ui/chat-loop.js) | Comandos directos en chat (`/imagine`, `/imagen`, `/video`) y herramientas `generate_image` / `generate_video` con soporte local FLUX.1/Wan 2.1 vía ComfyUI (si está activo en `:8188`) y fallback automático resiliente a Pollinations.ai, guardando resultados en `static/media` con renderizado Markdown garantizado. |
-| **Transcripción de Voz (STT)** | **OpenAI Whisper** (`large-v3-turbo` con autodetección de caché local) | [`whisper_worker.py`](gateway/app/whisper_worker.py) | Proceso persistente en segundo plano que transcribe el micrófono en local sin enviar audio a servicios externos. |
+| **Transcripción de Voz (STT CPU · 0 VRAM)** | **Qwen3-ASR 0.6B + Silero VAD** vía `speech.cpp` (CPU por defecto) | [`media.py`](gateway/app/media.py) | Proceso persistente local en CPU (**0 MB de VRAM**) que transcribe el micrófono sin enviar audio a servicios externos ni competir por GPU con el LLM. |
 | **Síntesis de Voz Principal (TTS CPU · 0 VRAM)** | **Phonon-40M-ES** (voz barítono **`Igor`** por defecto + 24 voces ES) | [`phonon_worker.py`](gateway/app/phonon_worker.py), [`config/tts.json`](gateway/app/config/tts.json) | Motor TTS por defecto en `v3.0.0` (~512 ms en caliente y **0 MB de VRAM**), dejando el 100 % de la GPU libre para el LLM durante llamadas locales. |
 | **Síntesis de Voz Alternativa (TTS GPU/CPU)** | **Chatterbox Multilingual** / **Kokoro 82M** | [`chatterbox_worker.py`](gateway/app/chatterbox_worker.py), [`kokoro_worker.py`](gateway/app/kokoro_worker.py) | Motores TTS locales opcionales seleccionables vía `MYKOS_TTS_ENGINE` o `config/tts.json`. |
 | **Llamadas en Tiempo Real + Ventana Muse** | **Motor 100 % Local Unificado** / **OpenAI WebRTC Realtime** / **Gemini Live** | [`voice-engine.js`](gateway/app/gateway-plugin/mykos-ui/voice-engine.js), [`muse-avatar.js`](gateway/app/static/muse-avatar.js) | Tarjeta flotante 7:12 estilo Muse con selector extensible **Voz y Avatares** en Configuración (**Igorito** con voz `Igor` e **Igorita** con voz `Alba`, 4 estados animados + sincronía vocal RMS + cambio de voz Phonon-40M-ES al vuelo). |
@@ -149,14 +149,10 @@ MyKOS ofrece dos modos de llamada de voz sobre la nueva **ventana flotante estil
 
 | Característica | 🏠 Llamada 100 % Local (`mykos realtime off`) | ☁️ Llamada en la Nube (`OpenAI Realtime` / `Gemini Live`) |
 | :--- | :--- | :--- |
-| **Cerebro de la llamada** | El **mismo modelo que tengas seleccionado en el chat** (ej. `llama_cpp/qwen4-trifecta-128k-mtp` o `avalon/...`) | Sesión remota propia del proveedor (`gpt-realtime` / `gemini-live`) independiente del modelo seleccionado en el chat |
+| **Cerebro de la llamada** | El **mismo modelo que tengas seleccionado en el chat** (`llama.cpp`, `Strata`, `Avalon`, `Ollama` o nube) | Sesión remota propia del proveedor (`gpt-realtime` / `gemini-live`) independiente del modelo seleccionado en el chat |
 | **Unificación Voz + Teclado** | **100 % unificada:** lo que hablas y lo que escribes con el teclado durante la llamada va al **mismo hilo y mismo modelo**, respondiendo también por voz (`Igor` / `Alba` o cualquier voz Phonon elegida) y animando al avatar activo | **Canales separados:** la llamada transcribe en vivo en el chat (sin necesidad de refrescar con `F5`), pero si escribes por teclado contesta el modelo del chat y no la sesión de voz en la nube |
 | **Herramientas disponibles** | **Todas las herramientas de MyKOS** (abrir navegador/apps en tu pantalla, ficheros, terminal gobernada, Git, Cortex, Swarm, REA) | **Subconjunto acotado de seguridad** (consultar y guardar en Cortex, recordatorios, automatizaciones y estado de MyKOS; sin control directo del escritorio) |
-| **Consumo extra de VRAM en voz** | **0 MB de VRAM en TTS** (`Phonon-40M-ES` en CPU) + Whisper local | 0 MB de VRAM local (el audio viaja por WebRTC / WebSocket al proveedor en la nube) |
-
-> ⚠️ **AVISO CRÍTICO DE GPU PARA LLAMADA LOCAL (`llama.cpp` recomendado, NO usar con `Ollama`):**
-> De momento, **la llamada 100 % local debe utilizarse con `llama.cpp`** (recomendado por su equilibrio a 128K con herramientas), **`Strata`** o **`Avalon`** seleccionado en el chat.
-> Si inicias una llamada local teniendo seleccionado un modelo de **Ollama** en el chat, **los motores se pisan en la GPU y la llamada falla por falta de VRAM**, ya que **Ollama reserva por sí solo cerca del 95 % de la memoria de la gráfica** sin dejar margen para el resto de la pila local.
+| **Consumo extra de VRAM en voz** | **0 MB de VRAM en toda la pila de voz** (`Qwen3-ASR 0.6B` + `Phonon-40M-ES` en CPU), dejando el 100 % de la GPU libre incluso con `Ollama` | 0 MB de VRAM local (el audio viaja por WebRTC / WebSocket al proveedor en la nube) |
 
 ---
 
@@ -250,7 +246,7 @@ mykos store export --to ./backup  # Exporta conversaciones, memoria y permisos a
 mykos realtime status       # Comprueba si hay credencial configurada para OpenAI Realtime
 mykos realtime set-key      # Guarda de forma segura (0600) la API key para llamadas Realtime
 mykos realtime on           # Activa el modo de voz en la nube (OpenAI WebRTC)
-mykos realtime off          # Vuelve al modo de voz 100 % local (Whisper + Phonon-40M-ES Igor 0 VRAM)
+mykos realtime off          # Vuelve al modo de voz 100 % local (Qwen3-ASR 0.6B + Phonon-40M-ES Igor · 0 VRAM)
 ```
 
 ### Gestión de Enjambre Multi-Agente (`mykos swarm`)
