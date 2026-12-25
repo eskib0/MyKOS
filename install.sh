@@ -33,7 +33,7 @@ EOF
 done
 
 echo "============================================================"
-echo "  Instalador de MyKOS Ecosystem (v3.0.0)"
+echo "  Instalador de MyKOS Ecosystem (v3.1.0)"
 echo "  Raíz del proyecto: $MYKOS_ROOT"
 echo "============================================================"
 
@@ -126,6 +126,18 @@ echo "✔ Comandos enlazados en $LOCAL_BIN:"
 echo "  • mykos"
 echo "  • mykos-monitor"
 echo "  • analizador-mykos"
+
+# 4b. Compilar mykos-mesh (Red cifrada MyKOS a MyKOS en Rust) si cargo está disponible
+if command -v cargo >/dev/null 2>&1 && [[ -f "$MYKOS_ROOT/mesh/Cargo.toml" ]]; then
+  if [[ ! -x "$MYKOS_ROOT/mesh/target/release/mykos-mesh" ]]; then
+    echo "▶ Compilando motor de red cifrada mykos-mesh (Rust)..."
+    (cd "$MYKOS_ROOT/mesh" && cargo build --release --quiet) || echo "⚠ Aviso: no se pudo compilar mykos-mesh ahora (puedes compilarlo luego en mesh/)."
+  fi
+  if [[ -x "$MYKOS_ROOT/mesh/target/release/mykos-mesh" ]]; then
+    ln -sf "$MYKOS_ROOT/mesh/target/release/mykos-mesh" "$LOCAL_BIN/mykos-mesh"
+    echo "  • mykos-mesh (Red cifrada Noise + mDNS)"
+  fi
+fi
 
 # 5b. Sincronizar rutas en mykos-gateway.json hacia esta instalación ($MYKOS_ROOT)
 CONFIG_FILE="$STATE_DIR/mykos-gateway.json"
@@ -221,7 +233,7 @@ if pgrep -f "mykos-gateway\.mjs" >/dev/null 2>&1; then
 fi
 
 echo ""
-echo "✅ Instalación completada (v3.0.0). Prueba ahora:"
+echo "✅ Instalación completada (v3.1.0). Prueba ahora:"
 echo "   mykos test      # Verificar rutas, políticas y seguridad"
 echo "   mykos run       # Arrancar MyKOS en vivo en http://127.0.0.1:3210"
 echo "   mykos status    # Consultar el estado de todos los servicios"

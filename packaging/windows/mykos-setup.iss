@@ -1,11 +1,11 @@
 ; ==============================================================================
 ; Script de Inno Setup 6 para MyKOS Ecosystem (Instalador Oficial de Windows)
-; Genera: dist\MyKOS-Setup-3.0.0.exe (Instalador para usuario, sin requerir admin)
+; Genera: dist\MyKOS-Setup-3.1.0.exe (Instalador para usuario, sin requerir admin)
 ; ==============================================================================
 
 #define MyAppName "MyKOS"
 #define MyAppFullName "MyKOS Ecosystem"
-#define MyAppVersion "3.0.0"
+#define MyAppVersion "3.1.0"
 #define MyAppPublisher "Ruben (eskib0)"
 #define MyAppURL "https://github.com/eskib0/MyKOS"
 #define MyAppExeName "MyKOS.vbs"
@@ -57,8 +57,13 @@ Source: "..\..\bin\*"; DestDir: "{app}\bin"; Flags: ignoreversion recursesubdirs
 ; Gateway (Node.js runtime, plugins y SPA frontend)
 Source: "..\..\gateway\*"; DestDir: "{app}\gateway"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "app\data\*.log,app\data\*.log.*,app\data\*.json,app\data\*.bak*,app\data\oauth\*,app\data\media\*,app\data\uploads\*,app\static\media\*,runtime\antigravity-home\*,runtime\qwen-home\*,runtime\state\*,*.tmp,*.pyc,__pycache__"
 
-; Aplicaciones de escritorio (Monitor, Analizador)
+; Aplicaciones de escritorio (Monitor, Analizador) y código fuente de mykos-mesh (Rust)
 Source: "..\..\apps\*"; DestDir: "{app}\apps"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\mesh\*"; DestDir: "{app}\mesh"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "target\*"
+#if FileExists("..\..\mesh\target\release\mykos-mesh.exe")
+Source: "..\..\mesh\target\release\mykos-mesh.exe"; DestDir: "{app}\mesh\target\release"; Flags: ignoreversion
+Source: "..\..\mesh\target\release\mykos-mesh.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
+#endif
 
 ; Documentación y recursos gráficos
 Source: "..\..\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs

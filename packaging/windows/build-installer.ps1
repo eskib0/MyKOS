@@ -68,6 +68,14 @@ if ($FullOffline) {
     & python -m pip install --upgrade --target $sitePackages -r $reqFile
 }
 
+# 2b. Si cargo está instalado en Windows, precompilar mykos-mesh.exe en release para incluirlo en el instalador
+$MeshDir = Join-Path $MykosRoot "mesh"
+if ((Test-Path (Join-Path $MeshDir "Cargo.toml")) -and (Get-Command "cargo.exe" -ErrorAction SilentlyContinue)) {
+    Write-Host "▶ Compilando mykos-mesh.exe (release) para empaquetado..." -ForegroundColor Cyan
+    Push-Location $MeshDir
+    try { & cargo build --release } finally { Pop-Location }
+}
+
 # 3. Localizar compilador Inno Setup (ISCC.exe)
 $isccPaths = @(
     "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",

@@ -17,7 +17,7 @@ $CortexWorkspaceDir = Join-Path $CortexDir "workspace"
 $WorkspaceDir = Join-Path $HOME ".mykos\workspace"
 
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "  Instalador de MyKOS Ecosystem (Windows)" -ForegroundColor Cyan
+Write-Host "  Instalador de MyKOS Ecosystem (v3.1.0 · Windows)" -ForegroundColor Cyan
 Write-Host "  Raíz del proyecto: $MykosRoot" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 
@@ -100,6 +100,22 @@ if (-not $NoVenv) {
     Write-Host "✔ Entorno virtual listo en $VenvDir" -ForegroundColor Green
 }
 
+# 3b. Compilar mykos-mesh (Red cifrada MyKOS a MyKOS en Rust) si cargo está disponible
+$MeshToml = Join-Path $MykosRoot "mesh\Cargo.toml"
+$MeshReleaseExe = Join-Path $MykosRoot "mesh\target\release\mykos-mesh.exe"
+if ((Test-Path $MeshToml) -and (Get-Command "cargo.exe" -ErrorAction SilentlyContinue)) {
+    if (-not (Test-Path $MeshReleaseExe)) {
+        Write-Host "▶ Compilando motor de red cifrada mykos-mesh (Rust)..." -ForegroundColor Cyan
+        Push-Location (Join-Path $MykosRoot "mesh")
+        try { & cargo build --release --quiet } catch { Write-Host "⚠️  No se pudo compilar mykos-mesh automáticamente: $_" -ForegroundColor Yellow }
+        Pop-Location
+    }
+    if (Test-Path $MeshReleaseExe) {
+        Copy-Item -Path $MeshReleaseExe -Destination (Join-Path $BinDir "mykos-mesh.exe") -Force -ErrorAction SilentlyContinue
+        Write-Host "✔ Motor mykos-mesh listo en $BinDir\mykos-mesh.exe" -ForegroundColor Green
+    }
+}
+
 # 4. Añadir MyKOS\bin al PATH del usuario en Windows
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if (-not $userPath) { $userPath = "" }
@@ -167,7 +183,7 @@ try {
 } catch {}
 
 Write-Host ""
-Write-Host "✅ Instalación en Windows completada (v3.0.0). Abre una terminal nueva y ejecuta:" -ForegroundColor Green
+Write-Host "✅ Instalación en Windows completada (v3.1.0). Abre una terminal nueva y ejecuta:" -ForegroundColor Green
 Write-Host "   mykos test      # Verificar rutas, políticas y seguridad"
 Write-Host "   mykos run       # Arrancar MyKOS en vivo en http://127.0.0.1:3210"
 Write-Host "   mykos status    # Consultar el estado de todos los servicios"

@@ -9,7 +9,7 @@ MYKOS_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 DIST_DIR="$MYKOS_ROOT/dist"
 
 # 1. Obtener versión desde version.json
-VERSION="$(python3 -c 'import json; print(json.load(open("'"$MYKOS_ROOT"'/version.json"))["version"])' 2>/dev/null || echo "3.0.0")"
+VERSION="$(python3 -c 'import json; print(json.load(open("'"$MYKOS_ROOT"'/version.json"))["version"])' 2>/dev/null || echo "3.1.0")"
 ARCH="amd64"
 PKG_NAME="mykos_${VERSION}_${ARCH}"
 STAGE_DIR="$DIST_DIR/staging/$PKG_NAME"
@@ -38,11 +38,11 @@ Maintainer: Ruben <eskib0@github.com>
 Depends: python3 (>= 3.10), python3-pip, python3-venv, curl, bash, ca-certificates, xz-utils
 Recommends: nodejs, ffmpeg, librubberband2, chromium
 Homepage: https://github.com/eskib0/MyKOS
-Description: MyKOS Ecosystem v3.0 - Multi-Model Local AI Platform, Super Panel & Voice Gateway
- MyKOS es una plataforma soberana de IA multimodelo, voz 100% local y Super Panel.
- Incluye Gateway en Node.js, backend supervisado en Python, Super Panel con vista
- previa de ficheros, terminal PTY real y navegador CDP, llamadas de voz locales con
- Phonon-40M-ES (voz Igor a 0 MB VRAM) e Igorito, MyKOS Swarm, Cortex y REA.
+Description: MyKOS Ecosystem v3.1 - Multi-Model Local AI Platform, Encrypted LAN Mesh, Super Panel & Zero-VRAM Voice
+ MyKOS es una plataforma soberana de IA multimodelo, red cifrada LAN MyKOS-a-MyKOS, voz 100% local a 0 MB VRAM y Super Panel.
+ Incluye Gateway en Node.js (136 rutas / 73 políticas HMAC), backend supervisado en Python, mykos-mesh en Rust (Noise_XXpsk3 + mDNS),
+ Super Panel con vista previa de ficheros, terminal PTY real gobernada (panel_terminal) y navegador CDP, llamadas de voz locales con
+ Qwen3-ASR 0.6B + Phonon-40M-ES (0 MB VRAM, compatible con Ollama/llama.cpp/Strata/Avalon), MyKOS Swarm, Cortex y REA.
 EOF
 
 # 4. Generar scripts del mantenedor (postinst, prerm, postrm)
@@ -129,12 +129,19 @@ exit 0
 EOF
 chmod 755 "$STAGE_DIR/DEBIAN/postrm"
 
+# 4b. Compilar mykos-mesh en release antes de empaquetar si cargo está disponible
+if command -v cargo >/dev/null 2>&1 && [[ -f "$MYKOS_ROOT/mesh/Cargo.toml" && ! -x "$MYKOS_ROOT/mesh/target/release/mykos-mesh" ]]; then
+  echo "▶ Compilando binario release mykos-mesh..."
+  (cd "$MYKOS_ROOT/mesh" && cargo build --release)
+fi
+
 # 5. Copiar ficheros del proyecto a /opt/mykos (excluyendo datos de usuario, secretos y cachés)
 echo "▶ Copiando archivos del núcleo a /opt/mykos..."
 rsync -a --exclude='.git' \
          --exclude='.gitignore' \
          --exclude='dist' \
          --exclude='packaging/staging' \
+         --exclude='mesh/target' \
          --exclude='__pycache__' \
          --exclude='*.pyc' \
          --exclude='node_modules' \
@@ -165,7 +172,12 @@ rsync -a --exclude='.git' \
          --exclude='credentials.json' \
          "$MYKOS_ROOT/" "$STAGE_DIR/opt/mykos/"
 
-# 6. Instalar accesos directos e icono
+# 6. Instalar accesos directos, binario mykos-mesh (si existe compilado) e icono
+if [[ -x "$MYKOS_ROOT/mesh/target/release/mykos-mesh" ]]; then
+  mkdir -p "$STAGE_DIR/opt/mykos/mesh/target/release"
+  install -m 755 "$MYKOS_ROOT/mesh/target/release/mykos-mesh" "$STAGE_DIR/opt/mykos/mesh/target/release/mykos-mesh"
+  ln -sf /opt/mykos/mesh/target/release/mykos-mesh "$STAGE_DIR/usr/bin/mykos-mesh"
+fi
 cp "$MYKOS_ROOT/packaging/linux/mykos.desktop" "$STAGE_DIR/usr/share/applications/mykos.desktop"
 cp "$MYKOS_ROOT/packaging/assets/mykos.png" "$STAGE_DIR/usr/share/icons/hicolor/512x512/apps/mykos.png"
 ln -sf /opt/mykos/bin/mykos "$STAGE_DIR/usr/bin/mykos"

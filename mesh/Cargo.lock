@@ -928,7 +928,7 @@ dependencies = [
 
 [[package]]
 name = "mykos-mesh"
-version = "0.1.0"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "axum",
