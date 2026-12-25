@@ -90,6 +90,9 @@ const state = {
 
 const elements = {
   messages: document.querySelector("#messages"),
+  chatMinimap: document.querySelector("#chat-minimap"),
+  chatMinimapTooltip: document.querySelector("#chat-minimap-tooltip"),
+  scrollToBottomBtn: document.querySelector("#scroll-to-bottom-btn"),
   sessionActions: document.querySelector(".session-actions"),
   deleteSession: document.querySelector("#delete-session"),
   exportSession: document.querySelector("#export-session"),
@@ -3261,6 +3264,225 @@ function showWelcome() {
   welcome.appendChild(title);
   elements.messages.appendChild(welcome);
 }
+
+/* ============================================================================
+   Navegación rápida del chat: botón bajar al final + minimap de puntitos
+   ============================================================================ */
+const _chatNavState = {
+  scrollRaf: 0,
+  rebuildRaf: 0,
+  rows: [],
+  dots: [],
+  activeIndex: -1,
+  initialized: false,
+};
+
+function hideChatMinimapTooltip() {
+  if (elements.chatMinimapTooltip) {
+    elements.chatMinimapTooltip.hidden = true;
+  }
+}
+
+function showChatMinimapTooltip(dot, row, index, total) {
+  const tooltip = elements.chatMinimapTooltip;
+  const stage = elements.messages?.parentElement;
+  if (!tooltip || !stage || !dot || !row) return;
+
+  const isUser = row.classList.contains("user");
+  const rawText = (row.querySelector(".message-text")?.textContent || "").replace(/\s+/g, " ").trim();
+  const preview = rawText.length > 110 ? `${rawText.slice(0, 107).trimEnd()}…` : (rawText || "(Sin texto)");
+
+  tooltip.replaceChildren();
+  const head = document.createElement("div");
+  head.className = `chat-minimap-tooltip-head ${isUser ? "is-user" : "is-assistant"}`;
+  const roleSpan = document.createElement("span");
+  roleSpan.textContent = isUser ? "Tú" : "MyKOS";
+  const idxSpan = document.createElement("span");
+  idxSpan.className = "chat-minimap-tooltip-index";
+  idxSpan.textContent = `${index + 1}/${total}`;
+  head.append(roleSpan, idxSpan);
+
+  const body = document.createElement("div");
+  body.className = "chat-minimap-tooltip-text";
+  body.textContent = preview;
+
+  tooltip.append(head, body);
+  tooltip.hidden = false;
+
+  const stageRect = stage.getBoundingClientRect();
+  const dotRect = dot.getBoundingClientRect();
+  const rawTop = dotRect.top - stageRect.top + dotRect.height / 2;
+  const minTop = 36;
+  const maxTop = Math.max(minTop, stageRect.height - 36);
+  const clampedTop = Math.min(maxTop, Math.max(minTop, rawTop));
+  tooltip.style.top = `${Math.round(clampedTop)}px`;
+}
+
+function updateScrollToBottomVisibility() {
+  const container = elements.messages;
+  const btn = elements.scrollToBottomBtn;
+  if (!container || !btn) return;
+
+  const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+  const hasOverflow = container.scrollHeight > container.clientHeight + 48;
+  const isCurrentlyVisible = btn.classList.contains("visible");
+  const shouldShow = hasOverflow && (isCurrentlyVisible ? distanceFromBottom > 80 : distanceFromBottom > 120);
+
+  btn.classList.toggle("visible", shouldShow);
+  btn.setAttribute("aria-hidden", shouldShow ? "false" : "true");
+  btn.tabIndex = shouldShow ? 0 : -1;
+}
+
+function updateActiveMinimapDot() {
+  const container = elements.messages;
+  const rows = _chatNavState.rows;
+  const dots = _chatNavState.dots;
+  if (!container || !rows.length || rows.length !== dots.length) return;
+
+  const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+  let activeIdx = rows.length - 1;
+
+  if (distanceFromBottom > 40) {
+    const anchorY = container.scrollTop + container.clientHeight * 0.35;
+    let bestDist = Infinity;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const rowTop = row.offsetTop;
+      const rowMid = rowTop + Math.min(row.offsetHeight / 2, 140);
+      const dist = Math.abs(rowMid - anchorY);
+      if (dist < bestDist) {
+        bestDist = dist;
+        activeIdx = i;
+      }
+    }
+  }
+
+  if (activeIdx === _chatNavState.activeIndex) return;
+  if (_chatNavState.activeIndex >= 0 && dots[_chatNavState.activeIndex]) {
+    dots[_chatNavState.activeIndex].classList.remove("is-active");
+    dots[_chatNavState.activeIndex].removeAttribute("aria-current");
+  }
+  _chatNavState.activeIndex = activeIdx;
+  const nextDot = dots[activeIdx];
+  if (nextDot) {
+    nextDot.classList.add("is-active");
+    nextDot.setAttribute("aria-current", "true");
+    if (elements.chatMinimap && elements.chatMinimap.scrollHeight > elements.chatMinimap.clientHeight) {
+      nextDot.scrollIntoView({ block: "nearest" });
+    }
+  }
+}
+
+function jumpToChatMessage(index) {
+  const container = elements.messages;
+  const row = _chatNavState.rows[index];
+  if (!container || !row) return;
+
+  const targetTop = Math.max(0, row.offsetTop - 24);
+  container.scrollTo({ top: targetTop, behavior: "smooth" });
+
+  const bubble = row.querySelector(".message-bubble");
+  if (bubble) {
+    bubble.classList.remove("message-jump-highlight");
+    void bubble.offsetWidth;
+    bubble.classList.add("message-jump-highlight");
+  }
+}
+
+function rebuildChatMinimap() {
+  const container = elements.messages;
+  const minimap = elements.chatMinimap;
+  if (!container || !minimap) return;
+
+  const rows = Array.from(container.querySelectorAll(":scope > .message-row"));
+  _chatNavState.rows = rows;
+  _chatNavState.dots = [];
+  _chatNavState.activeIndex = -1;
+  hideChatMinimapTooltip();
+
+  if (rows.length < 2) {
+    minimap.replaceChildren();
+    minimap.hidden = true;
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  const total = rows.length;
+  rows.forEach((row, index) => {
+    const isUser = row.classList.contains("user");
+    const dot = document.createElement("button");
+    dot.type = "button";
+    dot.className = `chat-minimap-dot ${isUser ? "is-user" : "is-assistant"}`;
+    dot.setAttribute("aria-label", `Ir al mensaje ${index + 1} (${isUser ? "Tú" : "MyKOS"})`);
+    dot.addEventListener("mouseenter", () => showChatMinimapTooltip(dot, row, index, total));
+    dot.addEventListener("focus", () => showChatMinimapTooltip(dot, row, index, total));
+    dot.addEventListener("mouseleave", hideChatMinimapTooltip);
+    dot.addEventListener("blur", hideChatMinimapTooltip);
+    dot.addEventListener("click", () => {
+      hideChatMinimapTooltip();
+      jumpToChatMessage(index);
+    });
+    _chatNavState.dots.push(dot);
+    frag.appendChild(dot);
+  });
+
+  minimap.replaceChildren(frag);
+  minimap.hidden = false;
+  updateActiveMinimapDot();
+}
+
+function scheduleChatScrollSync() {
+  if (_chatNavState.scrollRaf) return;
+  _chatNavState.scrollRaf = window.requestAnimationFrame(() => {
+    _chatNavState.scrollRaf = 0;
+    updateScrollToBottomVisibility();
+    updateActiveMinimapDot();
+  });
+}
+
+function scheduleChatMinimapRebuild() {
+  if (_chatNavState.rebuildRaf) return;
+  _chatNavState.rebuildRaf = window.requestAnimationFrame(() => {
+    _chatNavState.rebuildRaf = 0;
+    rebuildChatMinimap();
+    updateScrollToBottomVisibility();
+  });
+}
+
+function initChatNavigationControls() {
+  if (_chatNavState.initialized || !elements.messages) return;
+  _chatNavState.initialized = true;
+
+  elements.messages.addEventListener("scroll", () => {
+    hideChatMinimapTooltip();
+    scheduleChatScrollSync();
+  }, { passive: true });
+
+  elements.scrollToBottomBtn?.addEventListener("click", () => {
+    elements.messages.scrollTo({
+      top: elements.messages.scrollHeight,
+      behavior: "smooth",
+    });
+  });
+
+  if (typeof MutationObserver !== "undefined") {
+    const observer = new MutationObserver(() => {
+      scheduleChatMinimapRebuild();
+    });
+    observer.observe(elements.messages, { childList: true });
+  }
+
+  if (typeof ResizeObserver !== "undefined") {
+    const resizeObserver = new ResizeObserver(() => {
+      scheduleChatScrollSync();
+    });
+    resizeObserver.observe(elements.messages);
+  }
+
+  scheduleChatMinimapRebuild();
+}
+
+initChatNavigationControls();
 
 async function api(path, options = {}) {
   const response = await fetch(path, {

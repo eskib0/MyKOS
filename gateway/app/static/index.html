@@ -8,7 +8,7 @@
   <title>MyKOS · MyKOS</title>
   <link rel="icon" type="image/jpeg" href="/static/logo-mykos.jpg?v=20260924-1">
   <link rel="stylesheet" href="/static/xterm.min.css">
-  <link rel="stylesheet" href="/static/styles.css?v=20261220-clean">
+  <link rel="stylesheet" href="/static/styles.css?v=20261225-chatnav">
 </head>
 <body>
   <div class="app-shell">
@@ -518,7 +518,16 @@
         <div id="help-list" class="help-list"></div>
       </section>
 
-      <section id="messages" class="messages" aria-live="polite"></section>
+      <div class="chat-messages-stage">
+        <section id="messages" class="messages" aria-live="polite"></section>
+        <nav id="chat-minimap" class="chat-minimap" aria-label="Navegación rápida de mensajes" hidden></nav>
+        <div id="chat-minimap-tooltip" class="chat-minimap-tooltip" role="tooltip" hidden></div>
+        <button id="scroll-to-bottom-btn" class="scroll-to-bottom-btn" type="button" aria-label="Bajar al último mensaje" title="Bajar al último mensaje" aria-hidden="true" tabindex="-1">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+      </div>
 
       <section id="approvals-panel" class="approvals-panel" aria-live="polite" hidden></section>
 
@@ -1625,7 +1634,7 @@
   <script src="/static/muse-avatar.js?v=20261220-1"></script>
   <script src="/static/xterm.min.js"></script>
   <script src="/static/xterm-addon-fit.min.js"></script>
-  <script src="/static/app.js?v=20261220-clean"></script>
+  <script src="/static/app.js?v=20261225-chatnav"></script>
 </body>
 </html>
 
