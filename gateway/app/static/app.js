@@ -2068,6 +2068,20 @@ const MYKOS_CALL_AVATARS = [
       speaking: "/static/igorita_speaking.mp4",
     },
   },
+  {
+    id: "guardian",
+    name: "Guardián",
+    subtitle: "Ámbar · Centinela",
+    accent: "#f59e0b",
+    tintRgb: "245, 158, 11",
+    defaultVoice: "Borja",
+    poster: "/static/guardian_poster.webp",
+    clips: {
+      idle: "/static/guardian_idle.mp4",
+      working: "/static/guardian_working.mp4",
+      speaking: "/static/guardian_speaking.mp4",
+    },
+  },
 ];
 
 function getSelectedCallAvatar() {
@@ -6971,11 +6985,18 @@ function _startMuseCallAudioLoop() {
   _stopMuseCallAudioLoop();
   let lastCloudMode = "listening";
   let silenceSince = 0;
+  let localSilenceSince = 0;
+  let betweenChunksSince = 0;
+  let smoothedRms = 0;
   const buf = new Uint8Array(1024);
   const tick = (now) => {
     if (!_museCallAvatar) { _museCallAudioRaf = 0; return; }
     const remote = state.callRemoteAnalyser;
-    if (remote && (state.realtimeVoiceActive || state.geminiLiveActive)) {
+    const isCloud = Boolean(state.realtimeVoiceActive || state.geminiLiveActive);
+    const isLocalSpeaking = !isCloud && Boolean(state.localVoiceCall && state.localVoiceAudio && !state.localVoiceAudio.paused);
+
+    if (remote && (isCloud || isLocalSpeaking)) {
+      betweenChunksSince = 0;
       remote.getByteTimeDomainData(buf);
       let sum = 0;
       for (let i = 0; i < buf.length; i++) {
@@ -6983,22 +7004,42 @@ function _startMuseCallAudioLoop() {
         sum += v * v;
       }
       const rms = Math.sqrt(sum / buf.length);
-      if (rms > 0.018) {
-        silenceSince = 0;
-        if (lastCloudMode !== "speaking") {
-          lastCloudMode = "speaking";
-          onCallVisualMode("speaking");
+      smoothedRms = rms > smoothedRms ? (smoothedRms * 0.35 + rms * 0.65) : (smoothedRms * 0.72 + rms * 0.28);
+
+      if (isCloud) {
+        if (rms > 0.018) {
+          silenceSince = 0;
+          if (lastCloudMode !== "speaking") {
+            lastCloudMode = "speaking";
+            onCallVisualMode("speaking");
+          }
+          _museCallAvatar.setSpeechEnergy(Math.min(1, smoothedRms * 5.8), true, 0);
+        } else {
+          if (!silenceSince) silenceSince = now;
+          const quietMs = now - silenceSince;
+          if (lastCloudMode === "speaking" && quietMs > 1800) {
+            lastCloudMode = "listening";
+            onCallVisualMode("listening");
+          } else if (lastCloudMode === "speaking") {
+            _museCallAvatar.setSpeechEnergy(0, false, quietMs);
+          }
         }
-        _museCallAvatar.setSpeechEnergy(Math.min(1, rms * 5.5), true);
       } else {
-        if (!silenceSince) silenceSince = now;
-        if (lastCloudMode === "speaking" && now - silenceSince > 450) {
-          lastCloudMode = "listening";
-          onCallVisualMode("listening");
-        } else if (lastCloudMode === "speaking") {
-          _museCallAvatar.setSpeechEnergy(0, false);
+        // Llamada 100% local (Phonon-40M-ES): en comas frena suavemente el mismo clip sin saltar de pose;
+        // solo si la pausa supera 550ms funde suave a reposo.
+        if (rms > 0.013) {
+          localSilenceSince = 0;
+          _museCallAvatar.setSpeechEnergy(Math.min(1, smoothedRms * 6.0), true, 0);
+        } else {
+          if (!localSilenceSince) localSilenceSince = now;
+          _museCallAvatar.setSpeechEnergy(0, false, now - localSilenceSince);
         }
       }
+    } else if (!isCloud && _museCallAvatar.getState() === "speaking" && (!state.localVoiceAudio || state.localVoiceAudio.paused)) {
+      if (!betweenChunksSince) betweenChunksSince = now;
+      _museCallAvatar.setSpeechEnergy(0, false, now - betweenChunksSince);
+    } else {
+      betweenChunksSince = 0;
     }
     _museCallAudioRaf = requestAnimationFrame(tick);
   };

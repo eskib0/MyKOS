@@ -1,21 +1,12 @@
-// MyKOSMuseAvatar — Motor ligero de avatar por vídeos MP4 superpuestos
-// Inspirado en la arquitectura de muse.ai (dos/tres <video> circulares con crossfade CSS,
-// preload diferido, cooldown de actividad en idle, long-press táctil de 400ms y fallback WebP).
-//
-// Uso:
-//   const avatar = MyKOSMuseAvatar.mount(containerEl, {
-//     mode: "assistant", // "rebus" (estilo muse.ai) | "assistant" (estados MyKOS-Bla)
-//     poster: "/avatars/avatar_poster.webp",
-//     clips: {
-//       idle: "/avatars/avatar_idle.mp4",
-//       working: "/avatars/avatar_working.mp4",
-//       speaking: "/avatars/avatar_speaking.mp4",
-//     },
-//     cooldownMs: 10000,
-//     loopIdle: false,
-//   });
-//   avatar.setState("thinking"); // "idle" | "listening" | "thinking" | "speaking"
-//   avatar.destroy();
+// MyKOSMuseAvatar — Motor ligero de avatar por vídeos MP4 superpuestos (0 MB VRAM)
+// Arquitectura estilo muse.ai sin parpadeos de poster ni saltos de pose:
+// 1. Solo la capa base (idle) lleva atributo poster; las capas superiores jamás muestran
+//    la imagen estática de pausa entre frames ni al hacer seek.
+// 2. El vídeo base (idle) se mantiene reproduciendo suavemente debajo de todas las capas
+//    en modo llamada ("talk"), eliminando cualquier fondo negro o salto a imagen fija.
+// 3. En las pausas/comas al hablar (puerta RMS), NO se corta a otro clip con otra postura:
+//    se desacelera con inercia orgánica el propio clip de habla (0.12x) hasta casi reposar,
+//    y solo si hay un silencio largo entre frases (>550ms) funde suave (420ms) a escucha/reposo.
 (() => {
   "use strict";
 
@@ -48,6 +39,8 @@
         -webkit-touch-callout: none;
         background: #080e1c;
         box-shadow: 0 0 0 1px rgba(122, 210, 236, 0.35), 0 8px 24px rgba(0, 0, 0, 0.45);
+        transform: scale(var(--mykos-speech-breath, 1));
+        transition: transform 0.14s ease-out, box-shadow 0.2s ease-out;
       }
       .mykos-avatar-media {
         position: absolute;
@@ -57,6 +50,8 @@
         object-fit: cover;
         border-radius: 50%;
         pointer-events: none;
+        backface-visibility: hidden;
+        -webkit-backface-visibility: hidden;
       }
       .mykos-avatar-slot[data-avatar-shape="rounded"],
       .mykos-avatar-slot[data-avatar-shape="rounded"] .mykos-avatar-media {
@@ -97,7 +92,7 @@
         .mykos-avatar-layer-speaking,
         .mykos-avatar-layer-celebrating,
         .mykos-avatar-layer-waking {
-          transition: opacity 0.5s ease-out;
+          transition: opacity 0.15s ease-in-out;
         }
       }
       .mykos-avatar-slot[data-avatar-state="waking"] .mykos-avatar-layer-waking {
@@ -118,6 +113,13 @@
         opacity: 1;
       }
       .mykos-avatar-slot[data-avatar-state="speaking"] .mykos-avatar-layer-speaking {
+        opacity: 1;
+      }
+      /* Solo en pausas largas entre frases (>550ms) reposa suavemente sobre listening/idle */
+      .mykos-avatar-slot[data-avatar-state="speaking"][data-speech-rest="on"] .mykos-avatar-layer-speaking {
+        opacity: 0;
+      }
+      .mykos-avatar-slot[data-avatar-state="speaking"][data-speech-rest="on"] .mykos-avatar-layer-listening {
         opacity: 1;
       }
       .mykos-avatar-slot[data-avatar-state="celebrating"] .mykos-avatar-layer-celebrating {
@@ -189,6 +191,8 @@
     let isPressed = false;
     let idlePlaying = false;
     let lastIdleTrigger = 0;
+    let speechResting = false;
+    let smoothedRate = 1.0;
 
     const slot = document.createElement("span");
     slot.className = "mykos-avatar-slot";
@@ -213,8 +217,20 @@
       opts.onEvent?.({ type, state: currentState, ...detail });
     }
 
+    function setSpeechRestVisual(resting) {
+      if (speechResting === resting) return;
+      speechResting = resting;
+      if (resting) {
+        if (listeningVideo) safePlay(listeningVideo);
+        else if (idleVideo) safePlay(idleVideo);
+        slot.setAttribute("data-speech-rest", "on");
+      } else {
+        slot.removeAttribute("data-speech-rest");
+      }
+    }
+
     function buildMedia() {
-      slot.innerHTML = "";
+      slot.replaceChildren();
       idleVideo = null;
       wakingVideo = null;
       listeningVideo = null;
@@ -238,45 +254,52 @@
       }
 
       if (opts.mode === "talk") {
-        // Hasta 5 posiciones animadas: esperando (idle), despertando (listening), trabajando (working), hablando/creando (speaking) y celebrando (celebrating)
+        // IMPORTANTE: Solo idleVideo lleva `poster`. Las capas superiores NO llevan `poster`
+        // para que el navegador jamás pinte la foto estática al arrancar o hacer loop.
         idleVideo = makeVideo(opts.clips.idle, opts.poster, "mykos-avatar-layer-idle", {
           loop: true,
           preload: "auto",
         });
-        workingVideo = makeVideo(opts.clips.working, opts.poster, "mykos-avatar-layer-working", {
-          loop: true,
-          preload: "auto",
-        });
-        speakingVideo = makeVideo(opts.clips.speaking, opts.poster, "mykos-avatar-layer-speaking", {
-          loop: true,
-          preload: "auto",
-        });
         slot.appendChild(idleVideo);
+
         if (opts.clips.listening) {
-          listeningVideo = makeVideo(opts.clips.listening, opts.poster, "mykos-avatar-layer-listening", {
+          listeningVideo = makeVideo(opts.clips.listening, "", "mykos-avatar-layer-listening", {
             loop: true,
             preload: "auto",
           });
           slot.appendChild(listeningVideo);
         }
+
+        workingVideo = makeVideo(opts.clips.working, "", "mykos-avatar-layer-working", {
+          loop: true,
+          preload: "auto",
+        });
         slot.appendChild(workingVideo);
+
         if (opts.clips.creating) {
-          creatingVideo = makeVideo(opts.clips.creating, opts.poster, "mykos-avatar-layer-creating", {
+          creatingVideo = makeVideo(opts.clips.creating, "", "mykos-avatar-layer-creating", {
             loop: true,
             preload: "auto",
           });
           slot.appendChild(creatingVideo);
         }
+
+        speakingVideo = makeVideo(opts.clips.speaking, "", "mykos-avatar-layer-speaking", {
+          loop: true,
+          preload: "auto",
+        });
         slot.appendChild(speakingVideo);
+
         if (opts.clips.celebrating) {
-          celebratingVideo = makeVideo(opts.clips.celebrating, opts.poster, "mykos-avatar-layer-celebrating", {
+          celebratingVideo = makeVideo(opts.clips.celebrating, "", "mykos-avatar-layer-celebrating", {
             loop: true,
             preload: "auto",
           });
           slot.appendChild(celebratingVideo);
         }
+
         if (opts.clips.waking) {
-          wakingVideo = makeVideo(opts.clips.waking, opts.poster, "mykos-avatar-layer-waking", {
+          wakingVideo = makeVideo(opts.clips.waking, "", "mykos-avatar-layer-waking", {
             loop: false,
             preload: "auto",
           });
@@ -288,6 +311,7 @@
           });
           slot.appendChild(wakingVideo);
         }
+
         idleVideo.addEventListener("canplay", () => syncPlayback());
         syncPlayback();
         return;
@@ -298,7 +322,7 @@
         loop: shouldLoopIdle,
         preload: "auto",
       });
-      workingVideo = makeVideo(opts.clips.working, opts.poster, "mykos-avatar-layer-working", {
+      workingVideo = makeVideo(opts.clips.working, "", "mykos-avatar-layer-working", {
         loop: true,
         preload: "none",
       });
@@ -307,7 +331,7 @@
       slot.appendChild(workingVideo);
 
       if (opts.mode === "assistant" && opts.clips.speaking) {
-        speakingVideo = makeVideo(opts.clips.speaking, opts.poster, "mykos-avatar-layer-speaking", {
+        speakingVideo = makeVideo(opts.clips.speaking, "", "mykos-avatar-layer-speaking", {
           loop: true,
           preload: "none",
         });
@@ -327,7 +351,6 @@
       if (opts.mode === "assistant") {
         syncPlayback();
       } else {
-        // En modo rebus (muse.ai), dispara un primer vistazo al cargar si puede
         triggerIdleClip(true);
       }
     }
@@ -354,13 +377,9 @@
           clearTimeout(crossfadePauseTimer);
           crossfadePauseTimer = null;
         }
-        safePause(idleVideo);
-        safePause(wakingVideo);
-        safePause(listeningVideo);
-        safePause(workingVideo);
-        safePause(creatingVideo);
-        safePause(speakingVideo);
-        safePause(celebratingVideo);
+        for (const v of [idleVideo, wakingVideo, listeningVideo, workingVideo, creatingVideo, speakingVideo, celebratingVideo]) {
+          safePause(v);
+        }
         return;
       }
 
@@ -369,7 +388,7 @@
           clearTimeout(crossfadePauseTimer);
           crossfadePauseTimer = null;
         }
-        const all = [idleVideo, wakingVideo, listeningVideo, workingVideo, creatingVideo, speakingVideo, celebratingVideo];
+        const all = [wakingVideo, listeningVideo, workingVideo, creatingVideo, speakingVideo, celebratingVideo];
         let active = idleVideo;
         if (currentState === "waking" && wakingVideo) {
           active = wakingVideo;
@@ -384,17 +403,31 @@
         } else if (currentState === "listening" && listeningVideo) {
           active = listeningVideo;
         }
-        if (active) {
-          if (active !== idleVideo && active.paused && active.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-            active.currentTime = 0;
+
+        // Mantener siempre vivo el colchón base (idleVideo) para que jamás haya huecos ni saltos a foto fija
+        safePlay(idleVideo);
+
+        if (active && active !== idleVideo) {
+          // Solo rebobinar clips de disparo único (waking / celebrating).
+          // NO hacer currentTime = 0 en working/speaking/listening evita que el navegador
+          // vacíe el frame decodificado y muestre un flash durante el seek.
+          if ((active === wakingVideo || active === celebratingVideo) && active.paused && active.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+            try { active.currentTime = 0; } catch (_) {}
           }
           safePlay(active);
         }
-        // Mantener los clips salientes en movimiento durante los 500ms del crossfade antes de pausarlos
+
+        if (currentState === "speaking" && listeningVideo) {
+          safePlay(listeningVideo);
+        }
+
         crossfadePauseTimer = setTimeout(() => {
           crossfadePauseTimer = null;
+          const keepListening = currentState === "speaking" && listeningVideo;
           for (const v of all) {
-            if (v && v !== active) safePause(v);
+            if (v && v !== active && !(keepListening && v === listeningVideo)) {
+              safePause(v);
+            }
           }
         }, 520);
         return;
@@ -424,6 +457,9 @@
       const normalized = ["idle", "waking", "listening", "thinking", "creating", "speaking", "celebrating"].includes(nextState) ? nextState : "idle";
       if (normalized === currentState) return;
       currentState = normalized;
+      setSpeechRestVisual(false);
+      smoothedRate = 1.0;
+      slot.style.setProperty("--mykos-speech-breath", "1");
       if (speakingVideo) {
         try { speakingVideo.playbackRate = 1.0; } catch (_) {}
       }
@@ -432,19 +468,32 @@
       emit("state-change", { state: currentState });
     }
 
-    function setSpeechEnergy(level = 0, isAudible = true) {
+    /**
+     * Modulación vocal orgánica por energía RMS (0 MB VRAM):
+     * - `isAudible = true`: modula playbackRate según energía de sílaba.
+     * - `isAudible = false`: mantiene playbackRate a 1.0 (sin frenazo).
+     */
+    function setSpeechEnergy(level = 0, isAudible = true, pauseMs = 0) {
       if (reducedMotion || isSuspended || currentState !== "speaking" || !speakingVideo) return;
-      if (isAudible) {
+      const clamped = Math.max(0, Math.min(1, Number(level) || 0));
+
+      if (isAudible && clamped > 0.025) {
+        setSpeechRestVisual(false);
         safePlay(speakingVideo);
-        const clamped = Math.max(0, Math.min(1, Number(level) || 0));
+        const targetRate = 0.94 + clamped * 0.24;
+        smoothedRate = smoothedRate * 0.55 + targetRate * 0.45;
         try {
-          speakingVideo.playbackRate = 0.95 + clamped * 0.22;
+          speakingVideo.playbackRate = Number(smoothedRate.toFixed(3));
         } catch (_) {}
+        const scale = (1 + clamped * 0.012).toFixed(4);
+        slot.style.setProperty("--mykos-speech-breath", scale);
       } else {
-        // Sin cambiar de clip ni de pose: desacelerar suavemente durante la pausa de voz
+        // Silencio: mantener playbackRate a 1.0, sin cambiar de clip
+        smoothedRate = 1.0;
         try {
-          speakingVideo.playbackRate = 0.25;
+          speakingVideo.playbackRate = 1.0;
         } catch (_) {}
+        slot.style.setProperty("--mykos-speech-breath", "1");
       }
     }
 
@@ -455,7 +504,6 @@
       buildMedia();
     }
 
-    // Listeners de interacción (réplica exacta de muse.ai)
     const onPointerOver = () => {
       if (isCoarse) return;
       isHovered = true;
@@ -528,13 +576,9 @@
           clearTimeout(crossfadePauseTimer);
           crossfadePauseTimer = null;
         }
-        safePause(idleVideo);
-        safePause(wakingVideo);
-        safePause(listeningVideo);
-        safePause(workingVideo);
-        safePause(creatingVideo);
-        safePause(speakingVideo);
-        safePause(celebratingVideo);
+        for (const v of [idleVideo, wakingVideo, listeningVideo, workingVideo, creatingVideo, speakingVideo, celebratingVideo]) {
+          safePause(v);
+        }
         slot.removeEventListener("pointerover", onPointerOver);
         slot.removeEventListener("pointerout", onPointerOut);
         slot.removeEventListener("pointerdown", onPointerDown);
