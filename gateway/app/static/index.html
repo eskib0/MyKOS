@@ -8,7 +8,7 @@
   <title>MyKOS · MyKOS</title>
   <link rel="icon" type="image/jpeg" href="/static/logo-mykos.jpg?v=20260924-1">
   <link rel="stylesheet" href="/static/xterm.min.css">
-  <link rel="stylesheet" href="/static/styles.css?v=20261225-v310">
+  <link rel="stylesheet" href="/static/styles.css?v=20261225-persona">
 </head>
 <body>
   <div class="app-shell">
@@ -1237,6 +1237,58 @@
                     <label for="user-profile-notes">Notas personales e instrucciones fijas</label>
                     <textarea id="user-profile-notes" rows="4" placeholder="Ej: Prefiero ejemplos en Bash antes que Python. No uses explicaciones introductorias largas..."></textarea>
                   </div>
+
+                  <div class="assistant-identity-block">
+                    <div class="assistant-identity-heading">
+                      <span>🤖 Identidad de tu Asistente</span>
+                      <span class="settings-hint">Personalidad cerrada y segura · se guarda en USER.md</span>
+                    </div>
+                    <div class="assistant-identity-grid">
+                      <div class="user-profile-field">
+                        <label for="assistant-identity-name">Nombre de tu asistente</label>
+                        <input id="assistant-identity-name" type="text" maxlength="32" placeholder="MyKOS (o Nexo, Vega, Atlas…)" autocomplete="off">
+                      </div>
+                      <div class="user-profile-field">
+                        <label for="assistant-identity-personality">Personalidad base</label>
+                        <select id="assistant-identity-personality">
+                          <option value="Colega de taller">Colega de taller (cercano, práctico y natural)</option>
+                          <option value="Técnico / Ingeniero">Técnico / Ingeniero (código, datos y cero relleno)</option>
+                          <option value="Formal / Ejecutivo">Formal / Ejecutivo (estructurado y profesional)</option>
+                          <option value="Mentor / Didáctico">Mentor / Didáctico (explica el porqué paso a paso)</option>
+                          <option value="Motivador / Creativo">Motivador / Creativo (energía positiva y foco en avanzar)</option>
+                          <option value="Calmado / Reflexivo">Calmado / Reflexivo (sereno, analítico y pausado)</option>
+                        </select>
+                      </div>
+                      <div class="user-profile-field">
+                        <label for="assistant-identity-detail">Nivel de detalle</label>
+                        <select id="assistant-identity-detail">
+                          <option value="Breve (al grano)">Breve (al grano)</option>
+                          <option value="Equilibrado" selected>Equilibrado</option>
+                          <option value="Detallado">Detallado (explicación completa)</option>
+                        </select>
+                      </div>
+                      <div class="user-profile-field">
+                        <label for="assistant-identity-addressing">Trato</label>
+                        <select id="assistant-identity-addressing">
+                          <option value="Tuteo (tú)" selected>Tuteo (tú)</option>
+                          <option value="Formal (usted)">Formal (usted)</option>
+                        </select>
+                      </div>
+                      <div class="user-profile-field">
+                        <label for="assistant-identity-humor">Humor / chispa</label>
+                        <select id="assistant-identity-humor">
+                          <option value="Ninguno (serio)">Ninguno (serio)</option>
+                          <option value="Sutil (humor seco)" selected>Sutil (humor seco)</option>
+                          <option value="Alegre y cercano">Alegre y cercano</option>
+                        </select>
+                      </div>
+                      <div class="user-profile-field">
+                        <label for="assistant-identity-greeting">Saludo de bienvenida y llamada (opcional)</label>
+                        <input id="assistant-identity-greeting" type="text" maxlength="120" placeholder="Ej: ¡Buenas! Soy Nexo, ¿qué montamos hoy?" autocomplete="off">
+                      </div>
+                    </div>
+                  </div>
+
                   <div class="user-profile-actions">
                     <button id="user-profile-save-btn" class="primary-button" type="submit">Guardar en USER.md</button>
                     <span id="user-profile-status" class="user-profile-status" aria-live="polite"></span>
@@ -1696,7 +1748,7 @@
   <script src="/static/muse-avatar.js?v=20261225-avatar3"></script>
   <script src="/static/xterm.min.js"></script>
   <script src="/static/xterm-addon-fit.min.js"></script>
-  <script src="/static/app.js?v=20261225-avatar2"></script>
+  <script src="/static/app.js?v=20261225-persona"></script>
 </body>
 </html>
 

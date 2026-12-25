@@ -216,6 +216,12 @@ const elements = {
   userProfileRole: document.querySelector("#user-profile-role"),
   userProfileTone: document.querySelector("#user-profile-tone"),
   userProfileNotes: document.querySelector("#user-profile-notes"),
+  assistantIdentityName: document.querySelector("#assistant-identity-name"),
+  assistantIdentityPersonality: document.querySelector("#assistant-identity-personality"),
+  assistantIdentityDetail: document.querySelector("#assistant-identity-detail"),
+  assistantIdentityAddressing: document.querySelector("#assistant-identity-addressing"),
+  assistantIdentityHumor: document.querySelector("#assistant-identity-humor"),
+  assistantIdentityGreeting: document.querySelector("#assistant-identity-greeting"),
   userProfileSaveBtn: document.querySelector("#user-profile-save-btn"),
   userProfileStatus: document.querySelector("#user-profile-status"),
   userProfileRaw: document.querySelector("#user-profile-raw"),
@@ -1505,12 +1511,168 @@ function estimateTokens(text) {
   return Math.ceil(text.trim().length / 3.8);
 }
 
-function updateProfilePreviewFromForm() {
+const ASSISTANT_IDENTITY_DEFAULTS = Object.freeze({
+  assistantName: "MyKOS",
+  personality: "Colega de taller",
+  detail: "Equilibrado",
+  addressing: "Tuteo (tú)",
+  humor: "Sutil (humor seco)",
+  greeting: "",
+});
+
+const ASSISTANT_ALLOWED_PERSONALITIES = new Set([
+  "Colega de taller",
+  "Técnico / Ingeniero",
+  "Formal / Ejecutivo",
+  "Mentor / Didáctico",
+  "Motivador / Creativo",
+  "Calmado / Reflexivo",
+]);
+const ASSISTANT_ALLOWED_DETAILS = new Set(["Breve (al grano)", "Equilibrado", "Detallado"]);
+const ASSISTANT_ALLOWED_ADDRESSING = new Set(["Tuteo (tú)", "Formal (usted)"]);
+const ASSISTANT_ALLOWED_HUMOR = new Set(["Ninguno (serio)", "Sutil (humor seco)", "Alegre y cercano"]);
+
+let _assistantIdentityCache = (() => {
+  try {
+    const raw = localStorage.getItem("mykos_assistant_identity");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return { ...ASSISTANT_IDENTITY_DEFAULTS, ...parsed };
+    }
+  } catch {}
+  return { ...ASSISTANT_IDENTITY_DEFAULTS };
+})();
+
+function sanitizeAssistantName(raw) {
+  const clean = String(raw || "").replace(/[\r\n<>`*_#]/g, "").trim().slice(0, 32);
+  return clean || "MyKOS";
+}
+
+function sanitizeAssistantGreeting(raw) {
+  return String(raw || "").replace(/[\r\n]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
+function getAssistantName() {
+  return sanitizeAssistantName(_assistantIdentityCache.assistantName);
+}
+
+function getAssistantGreeting() {
+  const custom = sanitizeAssistantGreeting(_assistantIdentityCache.greeting);
+  if (custom) return custom;
+  return `Hola, buenas, soy ${getAssistantName()}, ¿en qué te puedo ayudar?`;
+}
+
+function applyAssistantIdentityToUi(identity = {}) {
+  const next = {
+    assistantName: sanitizeAssistantName(identity.assistantName),
+    personality: ASSISTANT_ALLOWED_PERSONALITIES.has(identity.personality)
+      ? identity.personality
+      : ASSISTANT_IDENTITY_DEFAULTS.personality,
+    detail: ASSISTANT_ALLOWED_DETAILS.has(identity.detail)
+      ? identity.detail
+      : ASSISTANT_IDENTITY_DEFAULTS.detail,
+    addressing: ASSISTANT_ALLOWED_ADDRESSING.has(identity.addressing)
+      ? identity.addressing
+      : ASSISTANT_IDENTITY_DEFAULTS.addressing,
+    humor: ASSISTANT_ALLOWED_HUMOR.has(identity.humor)
+      ? identity.humor
+      : ASSISTANT_IDENTITY_DEFAULTS.humor,
+    greeting: sanitizeAssistantGreeting(identity.greeting),
+  };
+  _assistantIdentityCache = next;
+  try {
+    localStorage.setItem("mykos_assistant_identity", JSON.stringify(next));
+  } catch {}
+
+  const welcomeEl = elements.messages?.querySelector(".welcome");
+  if (welcomeEl) {
+    const titleEl = welcomeEl.querySelector(".welcome-mykos");
+    if (titleEl) titleEl.textContent = next.assistantName;
+    let greetEl = welcomeEl.querySelector(".welcome-greeting");
+    if (next.greeting) {
+      if (!greetEl) {
+        greetEl = document.createElement("div");
+        greetEl.className = "welcome-greeting";
+        welcomeEl.appendChild(greetEl);
+      }
+      greetEl.textContent = next.greeting;
+    } else if (greetEl) {
+      greetEl.remove();
+    }
+  }
+}
+
+function parseUserAndAssistantMarkdown(rawMarkdown = "") {
+  const content = String(rawMarkdown || "");
+  const grab = (re) => {
+    const m = content.match(re);
+    return m ? m[1].trim() : "";
+  };
+
+  // Separar bloque "## Identidad del Asistente" para que no contamine "Notas personales"
+  const splitRe = /\n##\s+Identidad del Asistente\b/i;
+  const splitIdx = content.search(splitRe);
+  const userSection = splitIdx === -1 ? content : content.slice(0, splitIdx);
+  const assistantSection = splitIdx === -1 ? "" : content.slice(splitIdx);
+
+  const name = (userSection.match(/^[ \t]*-[ \t]*\*\*Nombre:\*\*\s*(.*)$/im)?.[1] || "").trim();
+  const location = (userSection.match(/^[ \t]*-[ \t]*\*\*Ubicación(?:\s*\/\s*Zona)?:\*\*\s*(.*)$/im)?.[1] || "").trim();
+  const role = (userSection.match(/^[ \t]*-[ \t]*\*\*Rol(?:\s*\/\s*Profesión)?:\*\*\s*(.*)$/im)?.[1] || "").trim();
+  const tone = (userSection.match(/^[ \t]*-[ \t]*\*\*Tono preferido:\*\*\s*(.*)$/im)?.[1] || "").trim() || "Directo y al grano";
+
+  let notes = "";
+  const notesIdx = userSection.search(/^[ \t]*-[ \t]*\*\*Notas personales:\*\*/im);
+  if (notesIdx !== -1) {
+    const afterNotes = userSection.slice(notesIdx);
+    const nl = afterNotes.indexOf("\n");
+    if (nl !== -1) {
+      notes = afterNotes
+        .slice(nl + 1)
+        .split("\n")
+        .map((line) => line.replace(/^[ \t]*-[ \t]*/, "").trim())
+        .filter(Boolean)
+        .join("\n");
+    }
+  }
+
+  const grabA = (re) => (assistantSection.match(re)?.[1] || "").trim();
+  const assistantName = sanitizeAssistantName(grabA(/^[ \t]*-[ \t]*\*\*Nombre del asistente:\*\*\s*(.*)$/im) || "MyKOS");
+  const rawPersonality = grabA(/^[ \t]*-[ \t]*\*\*Personalidad:\*\*\s*(.*)$/im);
+  const rawDetail = grabA(/^[ \t]*-[ \t]*\*\*Nivel de detalle:\*\*\s*(.*)$/im);
+  const rawAddressing = grabA(/^[ \t]*-[ \t]*\*\*Trato:\*\*\s*(.*)$/im);
+  const rawHumor = grabA(/^[ \t]*-[ \t]*\*\*Humor:\*\*\s*(.*)$/im);
+  const greeting = sanitizeAssistantGreeting(grabA(/^[ \t]*-[ \t]*\*\*Saludo:\*\*\s*(.*)$/im));
+
+  return {
+    name,
+    location,
+    role,
+    tone,
+    notes,
+    assistant: {
+      assistantName,
+      personality: ASSISTANT_ALLOWED_PERSONALITIES.has(rawPersonality) ? rawPersonality : ASSISTANT_IDENTITY_DEFAULTS.personality,
+      detail: ASSISTANT_ALLOWED_DETAILS.has(rawDetail) ? rawDetail : ASSISTANT_IDENTITY_DEFAULTS.detail,
+      addressing: ASSISTANT_ALLOWED_ADDRESSING.has(rawAddressing) ? rawAddressing : ASSISTANT_IDENTITY_DEFAULTS.addressing,
+      humor: ASSISTANT_ALLOWED_HUMOR.has(rawHumor) ? rawHumor : ASSISTANT_IDENTITY_DEFAULTS.humor,
+      greeting,
+    },
+  };
+}
+
+function buildProfileMarkdownFromForm() {
   const name = elements.userProfileName?.value?.trim() || "";
   const location = elements.userProfileLocation?.value?.trim() || "";
   const role = elements.userProfileRole?.value?.trim() || "";
   const tone = elements.userProfileTone?.value || "Directo y al grano";
   const notes = elements.userProfileNotes?.value?.trim() || "";
+
+  const assistantName = sanitizeAssistantName(elements.assistantIdentityName?.value);
+  const personality = elements.assistantIdentityPersonality?.value || ASSISTANT_IDENTITY_DEFAULTS.personality;
+  const detail = elements.assistantIdentityDetail?.value || ASSISTANT_IDENTITY_DEFAULTS.detail;
+  const addressing = elements.assistantIdentityAddressing?.value || ASSISTANT_IDENTITY_DEFAULTS.addressing;
+  const humor = elements.assistantIdentityHumor?.value || ASSISTANT_IDENTITY_DEFAULTS.humor;
+  const greeting = sanitizeAssistantGreeting(elements.assistantIdentityGreeting?.value);
 
   const lines = ["# Perfil del Usuario"];
   if (name) lines.push(`- **Nombre:** ${name}`);
@@ -1525,11 +1687,47 @@ function updateProfilePreviewFromForm() {
       lines.push(trimmed.startsWith("-") || trimmed.startsWith("*") ? `  ${trimmed}` : `  - ${trimmed}`);
     }
   }
-  const markdown = lines.join("\n") + "\n";
+
+  lines.push("");
+  lines.push("## Identidad del Asistente");
+  lines.push(`- **Nombre del asistente:** ${assistantName}`);
+  lines.push(`- **Personalidad:** ${personality}`);
+  lines.push(`- **Nivel de detalle:** ${detail}`);
+  lines.push(`- **Trato:** ${addressing}`);
+  lines.push(`- **Humor:** ${humor}`);
+  if (greeting) lines.push(`- **Saludo:** ${greeting}`);
+
+  return {
+    markdown: lines.join("\n") + "\n",
+    assistant: { assistantName, personality, detail, addressing, humor, greeting },
+  };
+}
+
+function updateProfilePreviewFromForm() {
+  const { markdown } = buildProfileMarkdownFromForm();
   if (elements.userProfileRaw) {
     elements.userProfileRaw.value = markdown;
   }
   syncProfileStats(markdown);
+}
+
+function populateUserProfileFields(parsed) {
+  if (elements.userProfileName) elements.userProfileName.value = parsed.name || "";
+  if (elements.userProfileLocation) elements.userProfileLocation.value = parsed.location || "";
+  if (elements.userProfileRole) elements.userProfileRole.value = parsed.role || "";
+  if (elements.userProfileTone) {
+    const matched = [...elements.userProfileTone.options].some((opt) => opt.value === parsed.tone);
+    elements.userProfileTone.value = matched ? parsed.tone : (parsed.tone ? "Personalizado" : "Directo y al grano");
+  }
+  if (elements.userProfileNotes) elements.userProfileNotes.value = parsed.notes || "";
+
+  const a = parsed.assistant || ASSISTANT_IDENTITY_DEFAULTS;
+  if (elements.assistantIdentityName) elements.assistantIdentityName.value = a.assistantName === "MyKOS" ? "" : a.assistantName;
+  if (elements.assistantIdentityPersonality) elements.assistantIdentityPersonality.value = a.personality;
+  if (elements.assistantIdentityDetail) elements.assistantIdentityDetail.value = a.detail;
+  if (elements.assistantIdentityAddressing) elements.assistantIdentityAddressing.value = a.addressing;
+  if (elements.assistantIdentityHumor) elements.assistantIdentityHumor.value = a.humor;
+  if (elements.assistantIdentityGreeting) elements.assistantIdentityGreeting.value = a.greeting || "";
 }
 
 function syncProfileStats(markdownText) {
@@ -1540,27 +1738,29 @@ function syncProfileStats(markdownText) {
   }
   if (elements.userProfileTokenBadge) {
     elements.userProfileTokenBadge.textContent = `~${tokens} tokens`;
-    elements.userProfileTokenBadge.className = tokens > 200 ? "settings-badge-alert" : "settings-badge-ok";
+    elements.userProfileTokenBadge.className = tokens > 260 ? "settings-badge-alert" : "settings-badge-ok";
   }
 }
 
 async function loadUserProfile() {
-  if (!elements.userProfileForm) return;
   try {
     const data = await api("/api/user-profile");
-    if (elements.userProfileName) elements.userProfileName.value = data.name || "";
-    if (elements.userProfileLocation) elements.userProfileLocation.value = data.location || "";
-    if (elements.userProfileRole) elements.userProfileRole.value = data.role || "";
-    if (elements.userProfileTone) {
-      const matched = [...elements.userProfileTone.options].some((opt) => opt.value === data.tone);
-      elements.userProfileTone.value = matched ? data.tone : (data.tone ? "Personalizado" : "Directo y al grano");
+    const rawMd = data.raw_markdown || "";
+    const parsed = parseUserAndAssistantMarkdown(rawMd);
+    if (!rawMd) {
+      parsed.name = data.name || "";
+      parsed.location = data.location || "";
+      parsed.role = data.role || "";
+      parsed.tone = data.tone || "Directo y al grano";
+      parsed.notes = data.notes || "";
     }
-    if (elements.userProfileNotes) elements.userProfileNotes.value = data.notes || "";
-    if (elements.userProfileRaw) elements.userProfileRaw.value = data.raw_markdown || "";
+    populateUserProfileFields(parsed);
+    applyAssistantIdentityToUi(parsed.assistant);
+    if (elements.userProfileRaw) elements.userProfileRaw.value = rawMd;
     if (elements.userProfileFilePath && data.file) {
       elements.userProfileFilePath.textContent = data.file;
     }
-    syncProfileStats(data.raw_markdown || "");
+    syncProfileStats(rawMd);
   } catch (_err) {
     if (elements.userProfileStatus) {
       elements.userProfileStatus.textContent = "Error al cargar perfil.";
@@ -1578,34 +1778,25 @@ async function saveUserProfile(fromRaw = false) {
   }
 
   try {
-    let payload;
-    if (fromRaw) {
-      payload = { raw_markdown: elements.userProfileRaw?.value || "" };
-    } else {
-      payload = {
-        name: elements.userProfileName?.value?.trim() || "",
-        location: elements.userProfileLocation?.value?.trim() || "",
-        role: elements.userProfileRole?.value?.trim() || "",
-        tone: elements.userProfileTone?.value || "Directo y al grano",
-        notes: elements.userProfileNotes?.value?.trim() || "",
-      };
-    }
+    const rawMarkdown = fromRaw
+      ? (elements.userProfileRaw?.value || "")
+      : buildProfileMarkdownFromForm().markdown;
 
     const data = await api("/api/user-profile", {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ raw_markdown: rawMarkdown }),
     });
 
     if (data.ok) {
-      if (elements.userProfileRaw) elements.userProfileRaw.value = data.raw_markdown || "";
-      if (elements.userProfileName) elements.userProfileName.value = data.name || "";
-      if (elements.userProfileLocation) elements.userProfileLocation.value = data.location || "";
-      if (elements.userProfileRole) elements.userProfileRole.value = data.role || "";
-      if (elements.userProfileNotes) elements.userProfileNotes.value = data.notes || "";
+      const savedMd = data.raw_markdown || rawMarkdown;
+      const parsed = parseUserAndAssistantMarkdown(savedMd);
+      populateUserProfileFields(parsed);
+      applyAssistantIdentityToUi(parsed.assistant);
+      if (elements.userProfileRaw) elements.userProfileRaw.value = savedMd;
       if (elements.userProfileFilePath && data.file) {
         elements.userProfileFilePath.textContent = data.file;
       }
-      syncProfileStats(data.raw_markdown || "");
+      syncProfileStats(savedMd);
       if (elements.userProfileStatus) {
         elements.userProfileStatus.textContent = "✓ Guardado en USER.md";
         elements.userProfileStatus.className = "user-profile-status ok";
@@ -1649,9 +1840,18 @@ function initUserProfile() {
     elements.userProfileRole,
     elements.userProfileTone,
     elements.userProfileNotes,
+    elements.assistantIdentityName,
+    elements.assistantIdentityPersonality,
+    elements.assistantIdentityDetail,
+    elements.assistantIdentityAddressing,
+    elements.assistantIdentityHumor,
+    elements.assistantIdentityGreeting,
   ];
   for (const input of inputs) {
     input?.addEventListener("input", () => {
+      updateProfilePreviewFromForm();
+    });
+    input?.addEventListener("change", () => {
       updateProfilePreviewFromForm();
     });
   }
@@ -3496,7 +3696,7 @@ function addBubble(role, content, isError = false, sources = [], createdAt = "",
   bubble.className = `message-bubble${isError ? " error-bubble" : ""}`;
   const label = document.createElement("div");
   label.className = "message-role";
-  label.textContent = role === "user" ? "Tú" : "MyKOS";
+  label.textContent = role === "user" ? "Tú" : getAssistantName();
   const timestamp = document.createElement("div");
   timestamp.className = "message-timestamp";
   timestamp.textContent = formatMessageTimestamp(createdAt) + (role === "assistant" && model ? " • " + model : "") + (role === "assistant" && meta ? " • " + meta : "");
@@ -3542,8 +3742,15 @@ function showWelcome() {
   welcome.className = "welcome";
   const title = document.createElement("div");
   title.className = "welcome-mykos";
-  title.textContent = "MyKOS";
+  title.textContent = getAssistantName();
   welcome.appendChild(title);
+  const customGreeting = sanitizeAssistantGreeting(_assistantIdentityCache.greeting);
+  if (customGreeting) {
+    const greet = document.createElement("div");
+    greet.className = "welcome-greeting";
+    greet.textContent = customGreeting;
+    welcome.appendChild(greet);
+  }
   elements.messages.appendChild(welcome);
 }
 
@@ -3578,7 +3785,7 @@ function showChatMinimapTooltip(dot, row, index, total) {
   const head = document.createElement("div");
   head.className = `chat-minimap-tooltip-head ${isUser ? "is-user" : "is-assistant"}`;
   const roleSpan = document.createElement("span");
-  roleSpan.textContent = isUser ? "Tú" : "MyKOS";
+  roleSpan.textContent = isUser ? "Tú" : getAssistantName();
   const idxSpan = document.createElement("span");
   idxSpan.className = "chat-minimap-tooltip-index";
   idxSpan.textContent = `${index + 1}/${total}`;
@@ -7655,7 +7862,7 @@ async function getActiveVoiceMode() {
 
 async function playInitialCallGreeting() {
   if (!state.localVoiceCall) return;
-  const greetingText = "Hola, buenas, soy MyKOS, ¿en qué te puedo ayudar?";
+  const greetingText = getAssistantGreeting();
   state.busy = true;
   state.localVoiceInterrupted = false;
   try {
@@ -7670,7 +7877,7 @@ async function playInitialCallGreeting() {
     }
     const ttsData = await ttsPromise;
     if (!state.localVoiceCall || state.localVoiceInterrupted) return;
-    setVoiceButton("speaking", "MyKOS te está saludando…");
+    setVoiceButton("speaking", `${getAssistantName()} te está saludando…`);
     callTranscriptLine("assistant", greetingText);
     addBubble("assistant", greetingText, false, [], new Date().toISOString(), "", elements.model?.value || "");
     if (ttsData?.audio) {
@@ -8628,6 +8835,7 @@ loadOllamaJobs();
 loadAutomations();
 state.automationPollTimer = window.setInterval(loadAutomations, 5000);
 loadManagement();
+loadUserProfile();
 renderLibraryRoots();
 window.requestAnimationFrame(() => loadSwarmStatus({ schedule: true }));
 
