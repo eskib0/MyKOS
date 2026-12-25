@@ -4,11 +4,16 @@ import base64
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
 import traceback
 import wave
+
+# Limitar hilos en CPU para no pelear con llama.cpp (--cpu-moe) ni el navegador
+for _env_var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_env_var, "4")
 
 import numpy as np
 
@@ -55,15 +60,21 @@ def _apply_igor_wav_dsp(wav_bytes: bytes, sample_rate: int = 24000) -> bytes:
             [
                 ffmpeg_bin, "-hide_banner", "-loglevel", "error",
                 "-i", "pipe:0", "-af", af,
-                "-ar", str(sample_rate), "-ac", "1", "-f", "wav", "pipe:1",
+                "-ar", str(sample_rate), "-ac", "1", "-f", "s16le", "pipe:1",
             ],
             input=wav_bytes,
             capture_output=True,
             timeout=10,
             **popen_kw,
         )
-        if res.returncode == 0 and len(res.stdout) > 44:
-            return res.stdout
+        if res.returncode == 0 and len(res.stdout) >= 2:
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sample_rate)
+                wf.writeframes(res.stdout)
+            return buf.getvalue()
     except Exception:
         pass
     return wav_bytes

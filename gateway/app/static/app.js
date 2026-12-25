@@ -6795,25 +6795,46 @@ function playPreparedAudio(audio) {
   try {
     audio.playbackRate = getVoicePlaybackRate();
   } catch {}
+  let mediaSource = null;
   try {
     if (state.localVoiceAudioContext?.state === "running" && state.callRemoteAnalyser) {
-      const mediaSource = state.localVoiceAudioContext.createMediaElementSource(audio);
+      mediaSource = state.localVoiceAudioContext.createMediaElementSource(audio);
       mediaSource.connect(state.callRemoteAnalyser);
     }
   } catch {}
   state.localVoiceAudio = audio;
   return new Promise((resolve, reject) => {
-    const finish = (ok) => {
+    let settled = false;
+    const cleanup = () => {
       if (state.localVoiceAudio === audio) {
         state.localVoiceAudio = null;
         state.localVoiceAudioResolver = null;
       }
+      if (mediaSource) {
+        try { mediaSource.disconnect(); } catch {}
+        mediaSource = null;
+      }
+    };
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       resolve(ok);
     };
     state.localVoiceAudioResolver = () => finish(false);
     audio.addEventListener("ended", () => finish(true), { once: true });
-    audio.addEventListener("error", () => reject(new Error("No se pudo reproducir la respuesta de voz.")), { once: true });
-    audio.play().catch(reject);
+    audio.addEventListener("error", () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("No se pudo reproducir la respuesta de voz."));
+    }, { once: true });
+    audio.play().catch((err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    });
   });
 }
 
@@ -6907,7 +6928,7 @@ async function submitAutomaticVoiceTurn(blob, mimeType) {
   const extension = mimeType.includes("ogg") ? "ogg" : "webm";
   const form = new FormData();
   form.append("audio", blob, "voice." + extension);
-  setVoiceButton("thinking", "Has terminado de hablar. Transcribiendo con Whisper local…");
+  setVoiceButton("thinking", "Has terminado de hablar. Transcribiendo con Qwen3-ASR local…");
   try {
     const transcriptionResponse = await fetch("/api/transcribe", { method: "POST", body: form, signal: controller.signal });
     const transcription = await transcriptionResponse.json().catch(() => ({}));

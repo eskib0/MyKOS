@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import atexit
 import base64
+import ctypes
 import io
 import json
 import os
 import platform
 import re
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -37,29 +41,11 @@ MAX_TTS_CHARS = 12_000
 MAX_MEDIA_FILES = 100
 MAX_TRANSCRIPTION_BYTES = 25 * 1024 * 1024
 
-def _detect_whisper_model() -> str:
-    env_m = os.environ.get("MYKOS_WHISPER_MODEL", "").strip()
-    if env_m:
-        return env_m
-    cache_dir = Path.home() / ".cache" / "whisper"
-    for name in ("small", "base", "large-v3-turbo", "large-v3", "medium", "tiny"):
-        if (cache_dir / f"{name}.pt").is_file():
-            return name
-    return "small"
-
-WHISPER_MODEL = _detect_whisper_model()
-WHISPER_PYTHON = Path(
-    os.environ.get(
-        "MYKOS_WHISPER_PYTHON",
-        str(Path.home() / ".mykos" / "venv" / "bin" / "python")
-        if (Path.home() / ".mykos" / "venv" / "bin" / "python").is_file()
-        else (
-            str(ROOT.parent / ".venv" / "bin" / "python")
-            if (ROOT.parent / ".venv" / "bin" / "python").is_file()
-            else (sys.executable or shutil.which("python3") or "/usr/bin/python3")
-        ),
-    )
-)
+SPEECH_ASR_MODEL = os.environ.get("MYKOS_SPEECH_ASR_MODEL", "qwen3-asr-0.6b").strip() or "qwen3-asr-0.6b"
+SPEECH_VAD_MODEL = os.environ.get("MYKOS_SPEECH_VAD_MODEL", "silero-vad").strip() or "silero-vad"
+SPEECH_DEVICE_PREF = os.environ.get("MYKOS_SPEECH_DEVICE", "cpu").strip() or "cpu"
+SPEECH_ASR_PROMPT = os.environ.get("MYKOS_SPEECH_PROMPT", "").strip()
+_MYKOS_PHONETIC_RE = re.compile(r"\b(?:maik[oó]s|maic[oó]s|mik[oó]s|myc[oó]s)\b", re.IGNORECASE)
 KOKORO_PYTHON = Path(
     os.environ.get("MYKOS_KOKORO_PYTHON", sys.executable or shutil.which("python3") or "/usr/bin/python3")
 )
@@ -69,9 +55,11 @@ KOKORO_ESPEAK_DATA = Path(
 )
 _KOKORO_PROCESS: subprocess.Popen[str] | None = None
 _KOKORO_LOCK = threading.Lock()
-WHISPER_WORKER = ROOT / "whisper_worker.py"
-_WHISPER_PROCESS: subprocess.Popen[str] | None = None
-_WHISPER_LOCK = threading.Lock()
+_SPEECH_PROCESS: subprocess.Popen[bytes] | None = None
+_SPEECH_PORT: int = 0
+_SPEECH_DEVICE: str = SPEECH_DEVICE_PREF
+_SPEECH_LOG_HANDLE: Any = None
+_SPEECH_LOCK = threading.Lock()
 
 TTS_CONFIG = ROOT / "config" / "tts.json"
 TTS_ENGINES = {"kokoro", "chatterbox", "omnivoice", "phonon"}
@@ -212,13 +200,68 @@ def _text_to_speech_status() -> dict[str, Any]:
     }
 
 
+def _find_speech_bin() -> str | None:
+    env_bin = os.environ.get("MYKOS_SPEECH_BIN", "").strip()
+    if env_bin:
+        p = Path(env_bin).expanduser()
+        if p.is_file():
+            return str(p)
+    found = _executable("speech") or _executable("speech.cpp")
+    if found:
+        return found
+    exe_name = "speech.exe" if os.name == "nt" else "speech"
+    candidates = [
+        Path.home() / ".local" / "bin" / exe_name,
+        Path.home() / "mykos-bla" / "bin" / exe_name,
+    ]
+    share_dir = Path.home() / ".local" / "share" / "speech.cpp"
+    if share_dir.is_dir():
+        for version_dir in sorted(share_dir.iterdir(), reverse=True):
+            candidates.append(version_dir / exe_name)
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def _pick_free_port() -> int:
+    env_port = os.environ.get("MYKOS_SPEECH_PORT", "").strip()
+    if env_port.isdigit() and int(env_port) > 0:
+        return int(env_port)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _stop_speech_process() -> None:
+    global _SPEECH_PROCESS, _SPEECH_LOG_HANDLE
+    proc = _SPEECH_PROCESS
+    _SPEECH_PROCESS = None
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=4)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    if _SPEECH_LOG_HANDLE is not None:
+        try:
+            _SPEECH_LOG_HANDLE.close()
+        except Exception:
+            pass
+        _SPEECH_LOG_HANDLE = None
+
+
+atexit.register(_stop_speech_process)
+
+
 def media_status() -> dict[str, Any]:
     ffmpeg = _executable("ffmpeg")
     ffprobe = _executable("ffprobe")
-    whisper_cli = _executable("whisper") or _executable("whisper.cpp")
-    whisper_available = bool(whisper_cli) or (WHISPER_PYTHON.is_file() and WHISPER_WORKER.is_file())
-    model_path = Path(os.environ.get("MYKOS_WHISPER_MODEL_PATH", "")).expanduser() if os.environ.get("MYKOS_WHISPER_MODEL_PATH") else Path.home() / ".cache" / "whisper" / f"{WHISPER_MODEL}.pt"
-    model_available = model_path.is_file() and model_path.stat().st_size > 1024 * 1024 if model_path.exists() else False
+    speech_bin = _find_speech_bin()
+    speech_available = bool(speech_bin)
     return {
         "ok": True,
         "platform": platform.platform(),
@@ -240,11 +283,11 @@ def media_status() -> dict[str, Any]:
             "ffmpeg": {"available": bool(ffmpeg), "executable": ffmpeg},
             "ffprobe": {"available": bool(ffprobe), "executable": ffprobe},
             "transcription_cli": {
-                "available": whisper_available,
-                "model_available": model_available,
-                "model": WHISPER_MODEL,
-                "model_path": str(model_path),
-                "executable": whisper_cli or str(WHISPER_PYTHON),
+                "available": speech_available,
+                "model_available": speech_available,
+                "engine": f"speech.cpp ({SPEECH_ASR_MODEL} + {SPEECH_VAD_MODEL})",
+                "model": SPEECH_ASR_MODEL,
+                "executable": speech_bin or "",
             },
             "image_reading": {"available": True, "engine": "Pillow/OCR/visión existente"},
         },
@@ -255,88 +298,219 @@ def media_status() -> dict[str, Any]:
     }
 
 
-def _whisper_process(engine_status) -> subprocess.Popen[str]:
-    global _WHISPER_PROCESS
-    if _WHISPER_PROCESS is None or _WHISPER_PROCESS.poll() is not None:
-        if not WHISPER_PYTHON.is_file():
-            raise MediaError(f"No se encuentra Python para Whisper: {WHISPER_PYTHON}")
-        if not WHISPER_WORKER.is_file():
-            raise MediaError(f"No se encuentra el trabajador de Whisper: {WHISPER_WORKER}")
-        cache_dir = Path(engine_status["model_path"]).parent
-        
-        environment = os.environ.copy()
-        extra_ld_paths = [
-            Path("/home/ruben/mini/tts/venv_cb/lib/python3.12/site-packages/nvidia/cublas/lib"),
-            Path("/home/ruben/mini/tts/venv_cb/lib/python3.12/site-packages/nvidia/cudnn/lib"),
-            Path.home() / ".config" / "VoiceStudio" / "runtime" / "project" / ".venv" / "lib" / "python3.11" / "site-packages" / "cudnn8_compat" / "nvidia" / "cudnn" / "lib",
+def _speech_env(speech_bin: Path) -> dict[str, str]:
+    env = os.environ.copy()
+    bin_dir = str(speech_bin.resolve().parent)
+    if os.name == "nt":
+        env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
+    else:
+        current_ld = env.get("LD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = f"{bin_dir}:{current_ld}" if current_ld else bin_dir
+    return env
+
+
+def _pdeathsig_preexec():
+    """En Linux, pide al kernel enviar SIGTERM al hijo si muere el proceso padre."""
+    try:
+        ctypes.CDLL("libc.so.6").prctl(1, signal.SIGTERM)
+    except Exception:
+        pass
+
+
+def _ensure_speech_process() -> str:
+    global _SPEECH_PROCESS, _SPEECH_PORT, _SPEECH_DEVICE, _SPEECH_LOG_HANDLE
+    if _SPEECH_PROCESS is not None and _SPEECH_PROCESS.poll() is None and _SPEECH_PORT > 0:
+        return f"http://127.0.0.1:{_SPEECH_PORT}"
+
+    speech_bin_str = _find_speech_bin()
+    if not speech_bin_str:
+        raise MediaError("No se encuentra el binario local 'speech' (speech.cpp). Instálalo antes de usar el micrófono.")
+    speech_bin = Path(speech_bin_str)
+    env = _speech_env(speech_bin)
+
+    candidates = [SPEECH_DEVICE_PREF]
+    if SPEECH_DEVICE_PREF in {"auto", "Vulkan0"}:
+        candidates.extend(["Vulkan1", "cpu"])
+
+    log_dir = _resolve_data_dir(ROOT)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / "speech-asr.log"
+
+    last_err = ""
+    for dev in candidates:
+        port = _pick_free_port()
+        url = f"http://127.0.0.1:{port}"
+        cmd = [
+            str(speech_bin),
+            "serve",
+            SPEECH_ASR_MODEL,
+            SPEECH_VAD_MODEL,
+            "--device",
+            dev,
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--language",
+            "es",
         ]
-        valid_ld = [str(p) for p in extra_ld_paths if p.is_dir()]
-        if valid_ld:
-            current_ld = environment.get("LD_LIBRARY_PATH", "")
-            environment["LD_LIBRARY_PATH"] = ":".join(valid_ld) + (f":{current_ld}" if current_ld else "")
-        _WHISPER_PROCESS = subprocess.Popen(
-            [str(WHISPER_PYTHON), "-u", str(WHISPER_WORKER), WHISPER_MODEL, str(cache_dir)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            encoding="utf-8",
-            bufsize=1,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            env=environment,
-        )
+        if _SPEECH_LOG_HANDLE is not None:
+            try:
+                _SPEECH_LOG_HANDLE.close()
+            except Exception:
+                pass
+        log_handle = open(log_path, "wb")
+        popen_kwargs: dict[str, Any] = {
+            "env": env,
+            "stdout": log_handle,
+            "stderr": subprocess.STDOUT,
+            "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        }
+        if os.name == "posix" and sys.platform.startswith("linux"):
+            popen_kwargs["preexec_fn"] = _pdeathsig_preexec
+        proc = subprocess.Popen(cmd, **popen_kwargs)
+        t0 = time.time()
+        ready = False
+        while time.time() - t0 < 45:
+            if proc.poll() is not None:
+                break
+            try:
+                with urllib.request.urlopen(f"{url}/health", timeout=1.5) as resp:
+                    if resp.status == 200:
+                        ready = True
+                        break
+            except Exception:
+                pass
+            time.sleep(0.3)
+
+        if ready:
+            _SPEECH_PROCESS = proc
+            _SPEECH_PORT = port
+            _SPEECH_DEVICE = dev
+            _SPEECH_LOG_HANDLE = log_handle
+            return url
+
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                proc.kill()
         try:
-            line = _WHISPER_PROCESS.stdout.readline()
-            if not line:
-                raise MediaError("El trabajador de Whisper se cerró inesperadamente durante el arranque.")
-            res = json.loads(line)
-            if not res.get("ok"):
-                raise MediaError(f"Error al arrancar Whisper: {res.get('error')}")
-        except Exception as e:
-            raise MediaError(f"Fallo al iniciar el trabajador de Whisper: {e}")
-    return _WHISPER_PROCESS
+            log_handle.close()
+        except Exception:
+            pass
+        last_err = f"speech.cpp falló al arrancar en '{dev}'"
+
+    raise MediaError(f"{last_err or 'No se pudo arrancar speech.cpp'}. Revisa {log_path}.")
+
+
+def _to_wav_bytes(audio_path: Path) -> bytes:
+    if audio_path.suffix.casefold() == ".wav":
+        return audio_path.read_bytes()
+    ffmpeg = _executable("ffmpeg")
+    if not ffmpeg:
+        raise MediaError("Falta ffmpeg para convertir el audio del micrófono a WAV.")
+    with tempfile.NamedTemporaryFile(prefix="mykos-asr-", suffix=".wav", delete=False) as tmp:
+        tmp_wav = Path(tmp.name)
+    try:
+        proc = subprocess.run(
+            [
+                ffmpeg,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                str(audio_path),
+                "-ar",
+                "16000",
+                "-ac",
+                "1",
+                "-c:a",
+                "pcm_s16le",
+                str(tmp_wav),
+            ],
+            capture_output=True,
+            timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if proc.returncode != 0 or not tmp_wav.is_file() or tmp_wav.stat().st_size == 0:
+            err = proc.stderr.decode("utf-8", errors="ignore").strip()
+            raise MediaError(f"Error al convertir audio a WAV con ffmpeg: {err or 'salida vacía'}")
+        return tmp_wav.read_bytes()
+    finally:
+        try:
+            tmp_wav.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _post_multipart_wav(url: str, wav_bytes: bytes, language: str = "es", timeout: int = 30, prompt: str = "") -> dict[str, Any]:
+    boundary = f"----MyKOSSpeech{uuid.uuid4().hex}"
+    parts = [
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="language"\r\n\r\n{language}\r\n',
+    ]
+    if prompt.strip():
+        parts.append(
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="prompt"\r\n\r\n{prompt.strip()}\r\n'
+        )
+    parts.append(
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="audio.wav"\r\n'
+        f"Content-Type: audio/wav\r\n\r\n"
+    )
+    body = b"".join(p.encode("utf-8") for p in parts) + wav_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _clean_transcript(text: str, prompt: str = "") -> str:
+    cleaned = str(text or "").strip()
+    if not cleaned:
+        return ""
+    if prompt:
+        norm_text = re.sub(r"\W+", " ", cleaned.lower()).strip()
+        norm_prompt = re.sub(r"\W+", " ", prompt.lower()).strip()
+        if norm_text and len(norm_text) >= 10 and norm_text in norm_prompt:
+            return ""
+    return _MYKOS_PHONETIC_RE.sub("MyKOS", cleaned)
 
 
 def transcribe_audio_file(audio_path: Path) -> dict[str, Any]:
-    """Transcribe un audio con Whisper local de forma persistente."""
-    status = media_status()
-    engine = status["engines"]["transcription_cli"]
-    if not engine.get("model_available"):
-        raise MediaError(f"Falta el modelo Whisper local '{WHISPER_MODEL}'. Instálalo antes de usar el micrófono.")
+    """Transcribe un audio en local con speech.cpp (Qwen3-ASR + Silero-VAD)."""
     audio_path = Path(audio_path)
     if not audio_path.is_file() or audio_path.stat().st_size > MAX_TRANSCRIPTION_BYTES:
         raise MediaError("El audio no existe o supera el límite de 25 MB.")
-    
-    with _WHISPER_LOCK:
+
+    wav_bytes = _to_wav_bytes(audio_path)
+
+    with _SPEECH_LOCK:
+        speech_url = _ensure_speech_process()
         try:
-            process = _whisper_process(engine)
-            if process.stdin is None or process.stdout is None:
-                raise MediaError("El proceso de Whisper no tiene flujos de entrada/salida.")
-            
-            payload = json.dumps({"audio_path": str(audio_path)})
-            process.stdin.write(payload + "\n")
-            process.stdin.flush()
-            
-            line = process.stdout.readline()
-        except (OSError, UnicodeError) as error:
-            raise MediaError(f"No se pudo comunicar con Whisper local: {error}") from error
-        
-        if not line:
-            raise MediaError("El trabajador de Whisper se cerró inesperadamente durante la transcripción.")
-            
-        try:
-            result = json.loads(line)
-        except json.JSONDecodeError as error:
-            raise MediaError("Whisper devolvió una respuesta inválida.") from error
-            
-        if not result.get("ok"):
-            raise MediaError(str(result.get("error") or "Whisper no pudo transcribir el audio."))
-            
+            result = _post_multipart_wav(
+                f"{speech_url}/v1/audio/transcriptions",
+                wav_bytes,
+                language="es",
+                prompt=SPEECH_ASR_PROMPT,
+            )
+        except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError) as error:
+            raise MediaError(f"No se pudo transcribir con speech.cpp: {error}") from error
+
+        text = _clean_transcript(result.get("text") or "", SPEECH_ASR_PROMPT)
         return {
             "ok": True,
-            "text": result.get("text", "").strip(),
-            "engine": "Whisper local persistente",
-            "model": WHISPER_MODEL,
+            "text": text,
+            "engine": f"speech.cpp ({_SPEECH_DEVICE})",
+            "model": SPEECH_ASR_MODEL,
             "external_services": False,
         }
 
