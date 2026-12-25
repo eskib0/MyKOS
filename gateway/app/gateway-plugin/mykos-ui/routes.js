@@ -166,7 +166,7 @@ export const ROUTE_TABLE = [
   { method: "POST", pattern: "/api/mesh/server/stop", domain: "nodes", action: "mesh-server-stop", risk: "write", owner: "gateway" },
   { method: "POST", pattern: "/api/mesh/mirror/start", domain: "nodes", action: "mesh-mirror-start", risk: "write", owner: "gateway" },
   { method: "POST", pattern: "/api/mesh/mirror/stop", domain: "nodes", action: "mesh-mirror-stop", risk: "write", owner: "gateway" },
-  { method: "POST", pattern: "/api/mesh/discover", domain: "nodes", action: "mesh-discover", risk: "read", owner: "gateway" },
+  { method: "POST", pattern: "/api/mesh/discover", domain: "nodes", action: "mesh-discover", risk: "write", owner: "gateway" },
   { method: "GET", pattern: "/api/media", domain: "media", action: "status", risk: "read", owner: "gateway" },
   { method: "POST", pattern: "/api/uploads", domain: "uploads", action: "upload", risk: "write", owner: "gateway" },
   { method: "POST", pattern: "/api/transcribe", domain: "media", action: "transcribe", risk: "sensitive", owner: "gateway" },

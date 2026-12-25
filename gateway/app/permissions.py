@@ -76,6 +76,13 @@ def permission_descriptor(tool_name: str, action: dict[str, Any]) -> dict[str, A
         # A reusable shell grant is exact-command only, never arbitrary shell access.
         match.update({"cwd_root": root, "cwd_path": path, "command": command})
         summary = f"PowerShell · {resource} · {command[:180]}"
+    elif kind == "panel_terminal":
+        category = "shell"
+        command = str(action.get("command", "")).strip()
+        timeout = int(action.get("timeout", 30) or 30)
+        resource = "panel_terminal"
+        match.update({"command": command})
+        summary = f"Terminal del panel ({timeout}s) · {command[:180]}"
     elif kind in {"start_service", "stop_service"}:
         category = "service"
         resource = str(action.get("service", "")).strip()
@@ -147,6 +154,11 @@ def allowed_modes(descriptor: dict[str, Any]) -> list[str]:
         cmd = str(match.get("command", ""))
         in_user_workspace = bool(root) and root != "mykos" and not resource.startswith("mykos/")
         if in_user_workspace and cmd and not _DANGEROUS_SHELL_RE.search(cmd):
+            return ["once", "permanent"]
+        return ["once"]
+    if operation == "panel_terminal":
+        cmd = str(match.get("command", ""))
+        if cmd and not _DANGEROUS_SHELL_RE.search(cmd):
             return ["once", "permanent"]
         return ["once"]
     if operation in {

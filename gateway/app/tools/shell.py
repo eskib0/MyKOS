@@ -273,7 +273,7 @@ def analyze_action_risk(action: dict[str, Any]) -> tuple[str, str]:
     """
     kind = str(action.get("kind", "")).strip()
 
-    if kind == "run_powershell":
+    if kind in {"run_powershell", "panel_terminal"}:
         cmd = str(action.get("command", "")).strip()
         cmd_lower = cmd.lower()
         if re.search(r"\brm\s+(-[a-zA-Z]*r[a-zA-Z]*f|--recursive|--force)", cmd, re.IGNORECASE) or "rm -rf" in cmd_lower:

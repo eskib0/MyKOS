@@ -322,9 +322,9 @@ def run_command(command: str, timeout: float = 30.0) -> tuple[int, str]:
     # Dar un pequeño margen para que la conexión SSE se establezca
     time.sleep(0.3)
 
-    # 3. Enviar el comando seguido del marcador (en la misma línea para que
-    #    el marcador capture el $? del comando real)
-    full_line = f"{command}; {marker_cmd}\n"
+    # 3. Enviar el comando seguido del marcador (envuelto en bloque para soportar
+    #    saltos de línea o comentarios '#' al final sin romper la captura de $?)
+    full_line = f"{{\n{command}\n}}\n{marker_cmd}\n"
     success, data, error = _control_request(
         "POST",
         "/mykos-control/pty/input",

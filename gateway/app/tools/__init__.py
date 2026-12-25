@@ -258,6 +258,28 @@ def _prepare_rea_call_tool(arguments: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _prepare_panel_terminal(arguments: dict[str, Any]) -> dict[str, Any]:
+    command = arguments.get("command")
+    if not isinstance(command, str) or not command.strip():
+        raise ToolError("Debes indicar el comando a ejecutar (command).")
+    command = command.strip()
+    if len(command) > 4000:
+        raise ToolError("El comando supera el límite de 4000 caracteres.")
+    if "\x00" in command:
+        raise ToolError("El comando contiene un carácter no válido.")
+    try:
+        timeout = int(float(arguments.get("timeout", 30) or 30))
+    except (TypeError, ValueError) as error:
+        raise ToolError("timeout debe ser un número.") from error
+    timeout = max(1, min(timeout, 120))
+    return {
+        "kind": "panel_terminal",
+        "command": command,
+        "timeout": timeout,
+        "summary": f"Terminal del panel · {command[:180]}",
+    }
+
+
 def _list_allowed_roots() -> dict[str, Any]:
     return {"ok": True, "roots": allowed_root_catalog()}
 
@@ -316,6 +338,8 @@ def prepare_approval_action(name: str, arguments: dict[str, Any] | None) -> dict
             res = {"ok": True, "action": prepare_revoke_node(arguments)}
         elif name == "rea_call_tool":
             res = {"ok": True, "action": _prepare_rea_call_tool(arguments)}
+        elif name == "panel_terminal":
+            res = {"ok": True, "action": _prepare_panel_terminal(arguments)}
         else:
             return {"ok": False, "error": f"No existe una acción aprobable llamada: {name}"}
 
@@ -379,6 +403,13 @@ def execute_approved_action(action: dict[str, Any]) -> dict[str, Any]:
             t_name = str(action.get("tool_name", "")).strip()
             t_args = action.get("arguments") if isinstance(action.get("arguments"), dict) else {}
             return rea_call_tool(t_name, t_args, allow_dynamic=True)
+        if kind == "panel_terminal":
+            command = str(action.get("command", "") or "").strip()
+            if not command:
+                raise ToolError("Debes indicar el comando a ejecutar (command).")
+            timeout = float(action.get("timeout", 30.0) or 30.0)
+            exit_code, output = _panel_terminal_run_command(command, timeout=timeout)
+            return {"ok": exit_code == 0, "exit_code": exit_code, "output": output}
         return {"ok": False, "error": f"Tipo de acción desconocido: {kind}"}
     except ToolError as error:
         return {"ok": False, "error": str(error)}
@@ -548,13 +579,6 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
                     except OSError:
                         pass
             return rea_call_tool(t_name, t_args)
-        if name == "panel_terminal":
-            command = str(arguments.get("command", "") or "").strip()
-            if not command:
-                raise ToolError("Debes indicar el comando a ejecutar (command).")
-            timeout = float(arguments.get("timeout", 30.0) or 30.0)
-            exit_code, output = _panel_terminal_run_command(command, timeout=timeout)
-            return {"ok": exit_code == 0, "exit_code": exit_code, "output": output}
         return {"ok": False, "error": f"Herramienta desconocida: {name}"}
     except ToolError as error:
         return {"ok": False, "error": str(error)}

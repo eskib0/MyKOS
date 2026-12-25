@@ -34,10 +34,36 @@ SOCKET_ADDR_RE = re.compile(r"^[A-Za-z0-9.\[\]:_-]{3,80}$")
 
 _LOCK = threading.RLock()
 _SERVER_PROC: subprocess.Popen[bytes] | None = None
+_SERVER_LOG: Any = None
 _SERVER_META: dict[str, Any] = {"bind": DEFAULT_SERVER_BIND, "upstream": DEFAULT_UPSTREAM}
 _MIRROR_PROC: subprocess.Popen[bytes] | None = None
+_MIRROR_LOG: Any = None
 _MIRROR_META: dict[str, Any] = {"listen": DEFAULT_MIRROR_LISTEN, "peer": ""}
 _LAST_ERROR: str = ""
+
+
+def _mesh_log_path(role: str) -> Path:
+    data_dir = Path(__file__).resolve().parent / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return data_dir / f"mykos-mesh-{role}.log"
+
+
+def _close_log(handle: Any) -> None:
+    if handle is not None:
+        try:
+            handle.close()
+        except Exception:
+            pass
+
+
+def _tail_log(path: Path, max_bytes: int = 800) -> str:
+    try:
+        if not path.is_file():
+            return ""
+        raw = path.read_bytes()
+        return raw[-max_bytes:].decode("utf-8", errors="replace").strip()
+    except Exception:
+        return ""
 
 
 def _find_mesh_binary() -> Path | None:
@@ -133,12 +159,16 @@ def _terminate_proc(proc: subprocess.Popen[bytes] | None) -> None:
 
 
 def _cleanup_all() -> None:
-    global _SERVER_PROC, _MIRROR_PROC
+    global _SERVER_PROC, _MIRROR_PROC, _SERVER_LOG, _MIRROR_LOG
     with _LOCK:
         _terminate_proc(_MIRROR_PROC)
         _MIRROR_PROC = None
+        _close_log(_MIRROR_LOG)
+        _MIRROR_LOG = None
         _terminate_proc(_SERVER_PROC)
         _SERVER_PROC = None
+        _close_log(_SERVER_LOG)
+        _SERVER_LOG = None
 
 
 atexit.register(_cleanup_all)
@@ -216,7 +246,7 @@ def mesh_init(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def mesh_start_server(payload: dict[str, Any]) -> dict[str, Any]:
-    global _SERVER_PROC, _SERVER_META, _LAST_ERROR
+    global _SERVER_PROC, _SERVER_META, _SERVER_LOG, _LAST_ERROR
     bin_path = _find_mesh_binary()
     if not bin_path:
         raise RuntimeError("Binario mykos-mesh no encontrado. Compílalo en mesh/ con cargo build --release.")
@@ -233,39 +263,43 @@ def mesh_start_server(payload: dict[str, Any]) -> dict[str, Any]:
         if _is_alive(_SERVER_PROC):
             _terminate_proc(_SERVER_PROC)
             _SERVER_PROC = None
+        _close_log(_SERVER_LOG)
+        _SERVER_LOG = None
 
+        log_path = _mesh_log_path("server")
+        log_handle = open(log_path, "wb")
         cmd = [str(bin_path), "server", "--bind", bind, "--upstream", upstream]
         proc = subprocess.Popen(
             cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
+            stdout=log_handle,
+            stderr=subprocess.STDOUT,
         )
         time.sleep(0.5)
         if proc.poll() is not None:
-            err_out = ""
-            try:
-                err_out = (proc.stderr.read() or b"").decode("utf-8", errors="replace").strip()
-            except Exception:
-                pass
+            _close_log(log_handle)
+            err_out = _tail_log(log_path)
             _LAST_ERROR = err_out or f"El servidor mykos-mesh terminó con código {proc.returncode}."
             raise RuntimeError(_LAST_ERROR)
 
         _SERVER_PROC = proc
+        _SERVER_LOG = log_handle
         _SERVER_META = {"bind": bind, "upstream": upstream}
         _LAST_ERROR = ""
     return mesh_status()
 
 
 def mesh_stop_server() -> dict[str, Any]:
-    global _SERVER_PROC
+    global _SERVER_PROC, _SERVER_LOG
     with _LOCK:
         _terminate_proc(_SERVER_PROC)
         _SERVER_PROC = None
+        _close_log(_SERVER_LOG)
+        _SERVER_LOG = None
     return mesh_status()
 
 
 def mesh_start_mirror(payload: dict[str, Any]) -> dict[str, Any]:
-    global _MIRROR_PROC, _MIRROR_META, _LAST_ERROR
+    global _MIRROR_PROC, _MIRROR_META, _MIRROR_LOG, _LAST_ERROR
     bin_path = _find_mesh_binary()
     if not bin_path:
         raise RuntimeError("Binario mykos-mesh no encontrado. Compílalo en mesh/ con cargo build --release.")
@@ -283,15 +317,19 @@ def mesh_start_mirror(payload: dict[str, Any]) -> dict[str, Any]:
         if _is_alive(_MIRROR_PROC):
             _terminate_proc(_MIRROR_PROC)
             _MIRROR_PROC = None
+        _close_log(_MIRROR_LOG)
+        _MIRROR_LOG = None
 
+        log_path = _mesh_log_path("mirror")
+        log_handle = open(log_path, "wb")
         cmd = [str(bin_path), "mirror", "--listen", listen, "--timeout", str(timeout_secs)]
         if peer:
             cmd.extend(["--peer", peer])
 
         proc = subprocess.Popen(
             cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
+            stdout=log_handle,
+            stderr=subprocess.STDOUT,
         )
 
         # Esperar hasta timeout + 2s a que /mesh/status responda o el proceso falle
@@ -307,27 +345,26 @@ def mesh_start_mirror(payload: dict[str, Any]) -> dict[str, Any]:
             time.sleep(0.25)
 
         if not ready:
-            err_out = ""
-            if proc.poll() is not None:
-                try:
-                    err_out = (proc.stderr.read() or b"").decode("utf-8", errors="replace").strip()
-                except Exception:
-                    pass
             _terminate_proc(proc)
+            _close_log(log_handle)
+            err_out = _tail_log(log_path)
             _LAST_ERROR = err_out or "No se encontró ningún servidor mykos-mesh compatible en la LAN."
             raise RuntimeError(_LAST_ERROR)
 
         _MIRROR_PROC = proc
+        _MIRROR_LOG = log_handle
         _MIRROR_META = {"listen": listen, "peer": peer}
         _LAST_ERROR = ""
     return mesh_status()
 
 
 def mesh_stop_mirror() -> dict[str, Any]:
-    global _MIRROR_PROC
+    global _MIRROR_PROC, _MIRROR_LOG
     with _LOCK:
         _terminate_proc(_MIRROR_PROC)
         _MIRROR_PROC = None
+        _close_log(_MIRROR_LOG)
+        _MIRROR_LOG = None
     return mesh_status()
 
 

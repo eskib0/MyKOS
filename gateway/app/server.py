@@ -396,6 +396,13 @@ GATEWAY_DECISION_ROUTES = {
     ("POST", "/api/swarm/workers/kill"),
     ("POST", "/api/swarm/reset"),
     ("POST", "/api/swarm/save-cortex"),
+    ("GET", "/api/mesh/status"),
+    ("POST", "/api/mesh/init"),
+    ("POST", "/api/mesh/server/start"),
+    ("POST", "/api/mesh/server/stop"),
+    ("POST", "/api/mesh/mirror/start"),
+    ("POST", "/api/mesh/mirror/stop"),
+    ("POST", "/api/mesh/discover"),
 }
 # En estas dos rutas el Gateway no lee el cuerpo (una subida llega a 32 MB) o no hay cuerpo (retorno de OAuth), así que
 # su decisión viaja sin hash («-»). En TODAS las demás la decisión tiene que venir ligada al cuerpo exacto: una
@@ -404,6 +411,7 @@ GATEWAY_DECISION_UNBOUND_BODY = {
     ("POST", "/api/uploads"),
     ("GET", "/api/oauth/openrouter/callback"),
     ("GET", "/api/swarm/status"),
+    ("GET", "/api/mesh/status"),
 }
 GATEWAY_DECISION_HEADER = "X-MyKOS-Gateway-Decision"
 GATEWAY_DECISION_MAX_AGE = 300  # margen sobre la caducidad que firma el Gateway (120 s), por si el reloj va justo

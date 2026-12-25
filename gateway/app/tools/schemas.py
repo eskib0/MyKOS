@@ -30,6 +30,7 @@ SENSITIVE_TOOL_NAMES = {
     "pair_node",
     "revoke_node",
     "rea_call_tool",
+    "panel_terminal",
 }
 
 TOOL_SCHEMAS = [

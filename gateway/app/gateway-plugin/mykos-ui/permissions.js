@@ -47,6 +47,13 @@ export function permissionDescriptor(toolName, action) {
     resource = `${root}/${cwdPath}`.replace(/^\/+|\/+$/g, "");
     match = { kind, cwd_root: root, cwd_path: cwdPath, command };
     summary = `PowerShell · ${resource} · ${command.slice(0, 180)}`;
+  } else if (kind === "panel_terminal") {
+    category = "shell";
+    const command = String(safe.command || "").trim();
+    const timeout = Number(safe.timeout || 30);
+    resource = "panel_terminal";
+    match = { kind, command };
+    summary = `Terminal del panel (${timeout}s) · ${command.slice(0, 180)}`;
   } else if (["start_service", "stop_service"].includes(kind)) {
     category = "service";
     resource = String(safe.service || "").trim();
@@ -117,6 +124,14 @@ export function allowedModes(descriptor) {
     const cmd = String(match.command || "");
     const inUserWorkspace = Boolean(root) && root !== "mykos" && !resource.startsWith("mykos/");
     if (inUserWorkspace && cmd && !DANGEROUS_SHELL_RE.test(cmd)) {
+      return ["once", "permanent"];
+    }
+    return ["once"];
+  }
+
+  if (operation === "panel_terminal") {
+    const cmd = String(match.command || "");
+    if (cmd && !DANGEROUS_SHELL_RE.test(cmd)) {
       return ["once", "permanent"];
     }
     return ["once"];
@@ -471,6 +486,7 @@ function publicApproval(record) {
     edit_file: "Editar archivo",
     research_note: "Guardar ficha de investigación",
     run_powershell: "Ejecutar comando de terminal",
+    panel_terminal: "Ejecutar en terminal del panel",
     save_memory: action.memory_id ? "Actualizar memoria" : "Guardar memoria",
     delete_memory: "Eliminar memoria",
     stop_process: "Detener proceso",

@@ -5494,6 +5494,8 @@ function renderApprovalsInto(container, approvals, onDecide, headingText = "Acci
       target.textContent = `Ficha: ${approval.research_title || "sin título"} · ${approval.root} / ${approval.path} · ${approval.sources_count || 0} fuentes`;
     } else if (approval.kind === "run_powershell") {
       target.textContent = `Directorio: ${approval.cwd_root} / ${approval.cwd_path || "."} · máximo ${approval.timeout_seconds}s`;
+    } else if (approval.kind === "panel_terminal") {
+      target.textContent = `Terminal interactiva del Super Panel · máximo ${approval.timeout_seconds || 30}s`;
     } else if (approval.kind === "save_memory") {
       const tags = (approval.tags || []).join(", ");
       target.textContent = `Memoria: ${approval.memory_title} · ${approval.category}${tags ? ` · ${tags}` : ""}${approval.memory_id ? " · actualizar" : " · nueva"}`;
@@ -5548,7 +5550,7 @@ function renderApprovalsInto(container, approvals, onDecide, headingText = "Acci
       preview.textContent = `${approval.content_preview || ""}${approval.content_truncated ? "\n… contenido recortado para la vista previa …" : ""}`;
     } else if (approval.kind === "edit_file") {
       preview.textContent = `${approval.content_preview || approval.summary || approval.preview_row || ""}${approval.content_truncated ? "\n… contenido recortado para la vista previa …" : ""}`;
-    } else if (approval.kind === "run_powershell") {
+    } else if (approval.kind === "run_powershell" || approval.kind === "panel_terminal") {
       preview.textContent = approval.command || "";
     } else if (approval.kind === "stop_process") {
       preview.textContent = `Se solicitará detener el proceso ${approval.process_name} (PID ${approval.pid}).\nEstado revisado: ${approval.status || "desconocido"}.\nIdentidad comprobada: ${approval.created_at_process || "no disponible"}.`;
@@ -8343,7 +8345,15 @@ async function _runBrowserPanelAction(payload) {
   } catch (err) {
     const empty = document.getElementById("sp-browser-empty");
     if (empty && document.getElementById("sp-browser-img")?.hidden) {
-      empty.innerHTML = `<div class="sp-error-box"><strong>Error del navegador</strong><br>${String(err?.message || err).replace(/[<>&]/g, "")}</div>`;
+      empty.replaceChildren();
+      const box = document.createElement("div");
+      box.className = "sp-error-box";
+      const strong = document.createElement("strong");
+      strong.textContent = "Error del navegador";
+      const br = document.createElement("br");
+      const msg = document.createTextNode(String(err?.message || err));
+      box.append(strong, br, msg);
+      empty.appendChild(box);
     }
   } finally {
     _spBrowserBusy = false;
@@ -8578,7 +8588,7 @@ loadAutomations();
 state.automationPollTimer = window.setInterval(loadAutomations, 5000);
 loadManagement();
 renderLibraryRoots();
-loadSwarmStatus({ schedule: true });
+window.requestAnimationFrame(() => loadSwarmStatus({ schedule: true }));
 
 const urlParams = new URLSearchParams(window.location.search);
 const initPage = urlParams.get("page");

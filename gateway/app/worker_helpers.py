@@ -88,6 +88,16 @@ def _approval_public_view(record: dict[str, Any]) -> dict[str, Any]:
             "created_at": record.get("created_at", ""),
             "expires_at": record.get("expires_at", ""),
         }
+    if kind == "panel_terminal":
+        return {
+            "id": record.get("id", ""),
+            "kind": kind,
+            "title": "Ejecutar en terminal del panel",
+            "command": action.get("command", ""),
+            "timeout_seconds": action.get("timeout", 30),
+            "created_at": record.get("created_at", ""),
+            "expires_at": record.get("expires_at", ""),
+        }
     if kind == "save_memory":
         content = str(action.get("content", ""))
         preview_limit = 8_000

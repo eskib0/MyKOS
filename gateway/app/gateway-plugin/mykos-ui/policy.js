@@ -436,7 +436,9 @@ export const POLICY_TABLE = [
   {
     method: "POST", path: "/api/mesh/server/stop", group: "nodes",
     body: "json", maxBytes: 1024, limits: { concurrent: 2, perMinute: 30 },
-    fields: {},
+    fields: {
+      reason: { type: "string", max: 80 },
+    },
   },
   {
     method: "POST", path: "/api/mesh/mirror/start", group: "nodes",
@@ -450,7 +452,9 @@ export const POLICY_TABLE = [
   {
     method: "POST", path: "/api/mesh/mirror/stop", group: "nodes",
     body: "json", maxBytes: 1024, limits: { concurrent: 2, perMinute: 30 },
-    fields: {},
+    fields: {
+      reason: { type: "string", max: 80 },
+    },
   },
   {
     method: "POST", path: "/api/mesh/discover", group: "nodes",
