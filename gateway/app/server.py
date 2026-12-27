@@ -4825,6 +4825,7 @@ class MyKOSHandler(BaseHTTPRequestHandler):
                 "/mykos-control/swarm/title",
                 "/mykos-control/swarm/workers",
                 "/mykos-control/swarm/board",
+                "/mykos-control/swarm/worker-state",
                 "/mykos-control/swarm/workers/kill",
                 "/mykos-control/swarm/reset",
                 "/mykos-control/swarm/save-cortex",
@@ -4874,6 +4875,7 @@ class MyKOSHandler(BaseHTTPRequestHandler):
                         text=str(payload.get("text", "") or ""),
                         model=str(payload.get("model", "") or ""),
                         tools_used=raw_tools if isinstance(raw_tools, list) else None,
+                        duration_seconds=float(payload.get("duration_seconds") or 0.0),
                     )
                     wait_seconds = max(0.0, min(120.0, float(payload.get("wait_seconds") or 0.0)))
                     if wait_seconds > 0 and result.get("ok"):
@@ -4885,6 +4887,12 @@ class MyKOSHandler(BaseHTTPRequestHandler):
                         result["member_list"] = settled.get("member_list", [])
                         result["counts"] = settled.get("counts", {})
                         result["head"] = settled.get("head", result.get("head"))
+                elif path == "/mykos-control/swarm/worker-state":
+                    result = swarm_engine.set_worker_transient_state(
+                        name=str(payload.get("name", "") or ""),
+                        working=bool(payload.get("working", False)),
+                        tools_added=int(payload.get("tools_added") or 0),
+                    )
                 elif path == "/mykos-control/swarm/workers/kill":
                     result = swarm_engine.kill_worker(str(payload.get("name", "") or ""))
                 elif path == "/mykos-control/swarm/save-cortex":
@@ -5778,6 +5786,16 @@ class MyKOSHandler(BaseHTTPRequestHandler):
             )
             return
         if result.get("rejected"):
+            rej_conv = str(result.get("conversation_id", "") or "")
+            if rej_conv.startswith("swarm:"):
+                sw_worker = rej_conv[len("swarm:"):].strip() or "coordinator"
+                try:
+                    swarm_engine.post_board_message(
+                        "coordinator",
+                        f"@{sw_worker} Acción rechazada por el usuario (id: `{approval_id}`). Ajusta tu enfoque o continúa sin esa acción.",
+                    )
+                except Exception:
+                    pass
             self.send_json(
                 {
                     "ok": True,
@@ -5819,6 +5837,15 @@ class MyKOSHandler(BaseHTTPRequestHandler):
             }
             if conversation_id:
                 save_assistant_message(conversation_id, assistant_message)
+            if conversation_id.startswith("swarm:"):
+                sw_worker = conversation_id[len("swarm:"):].strip() or "coordinator"
+                try:
+                    swarm_engine.post_board_message(
+                        "coordinator",
+                        f"@{sw_worker} {summary_text} Continúa con tu tarea pendiente.",
+                    )
+                except Exception:
+                    pass
             public_result.update({
                 "conversation_id": conversation_id,
                 "model": model,
@@ -5829,7 +5856,17 @@ class MyKOSHandler(BaseHTTPRequestHandler):
             self.send_json(public_result)
             return
 
+        is_swarm_conv = conversation_id.startswith("swarm:")
+        swarm_worker_name = conversation_id[len("swarm:"):].strip() if is_swarm_conv else ""
+        cont_started_at = time.monotonic()
+        if is_swarm_conv and swarm_worker_name:
+            try:
+                swarm_engine.set_worker_transient_state(swarm_worker_name, True)
+            except Exception:
+                pass
+
         continuation_error = ""
+        continuation: dict[str, Any] = {}
         try:
             update_activity(
                 activity_id,
@@ -5858,7 +5895,15 @@ class MyKOSHandler(BaseHTTPRequestHandler):
             )
         except Exception as error:
             continuation_error = str(error).strip() or "El modelo no pudo continuar después de la aprobación."
+        finally:
+            if is_swarm_conv and swarm_worker_name:
+                used_n = len(continuation.get("tools_used") or []) + 1 if not continuation_error else 1
+                try:
+                    swarm_engine.set_worker_transient_state(swarm_worker_name, False, tools_added=used_n)
+                except Exception:
+                    pass
 
+        cont_dur = round(max(0.0, time.monotonic() - cont_started_at), 2)
         if continuation_error:
             gen_url = str(action_result.get("url") or "").strip()
             gen_md = str(action_result.get("markdown") or "").strip()
@@ -5872,6 +5917,17 @@ class MyKOSHandler(BaseHTTPRequestHandler):
                 }
                 if conversation_id:
                     save_assistant_message(conversation_id, assistant_message)
+                if is_swarm_conv and swarm_worker_name:
+                    try:
+                        swarm_engine.post_board_message(
+                            swarm_worker_name,
+                            fallback_text,
+                            model=model,
+                            tools_used=[str(record.get("tool_name") or action.get("kind") or "")],
+                            duration_seconds=cont_dur,
+                        )
+                    except Exception:
+                        pass
                 public_result.update({
                     "conversation_id": conversation_id,
                     "model": model,
@@ -5881,6 +5937,16 @@ class MyKOSHandler(BaseHTTPRequestHandler):
                 })
                 self.send_json(public_result)
                 return
+            if is_swarm_conv and swarm_worker_name:
+                try:
+                    swarm_engine.post_board_message(
+                        swarm_worker_name,
+                        f"⚠️ Acción aprobada ({record.get('tool_name') or action.get('kind') or 'acción'}), pero el turno no pudo continuar: {continuation_error}",
+                        model=model,
+                        duration_seconds=cont_dur,
+                    )
+                except Exception:
+                    pass
             public_result.update({
                 "conversation_id": record.get("conversation_id", ""),
                 "model": record.get("model", ""),
@@ -5890,11 +5956,13 @@ class MyKOSHandler(BaseHTTPRequestHandler):
             self.send_json(public_result, status=502)
             return
 
+        approved_tool_name = str(record.get("tool_name") or action.get("kind") or "").strip()
+        merged_tools = list(dict.fromkeys(([approved_tool_name] if approved_tool_name else []) + list(continuation.get("tools_used") or [])))
         public_result.update({
             "conversation_id": record.get("conversation_id", ""),
             "model": record.get("model", ""),
             "done": bool(continuation.get("done", True)),
-            "tools_used": continuation.get("tools_used", []),
+            "tools_used": merged_tools,
         })
         if continuation.get("pending_action"):
             public_result["needs_approval"] = True
@@ -5907,6 +5975,21 @@ class MyKOSHandler(BaseHTTPRequestHandler):
             }
             if continuation.get("sources"):
                 public_result["message"]["sources"] = continuation["sources"]
+            if is_swarm_conv and swarm_worker_name:
+                p = continuation["pending_action"]
+                p_tool = str(p.get("tool_name") or p.get("kind") or p.get("title") or "acción").strip()
+                prop = str(continuation.get("proposal") or "").strip()
+                p_text = (f"{prop}\n\n" if prop else "") + f"@coordinator Acción sensible pendiente de aprobación: `{p_tool}` (id: `{p.get('id', '')}`)."
+                try:
+                    swarm_engine.post_board_message(
+                        swarm_worker_name,
+                        p_text,
+                        model=model,
+                        tools_used=merged_tools,
+                        duration_seconds=cont_dur,
+                    )
+                except Exception:
+                    pass
         else:
             cont_msg = dict(continuation["message"]) if isinstance(continuation.get("message"), dict) else {"role": "assistant", "model": model, "content": ""}
             gen_url = str(action_result.get("url") or "").strip()
@@ -5914,6 +5997,18 @@ class MyKOSHandler(BaseHTTPRequestHandler):
             if action_result.get("ok") and gen_url.startswith("/static/media/gen-") and gen_md and gen_url not in str(cont_msg.get("content") or ""):
                 cont_msg["content"] = (f"{str(cont_msg.get('content') or '').strip()}\n\n{gen_md}" if str(cont_msg.get("content") or "").strip() else gen_md)
             public_result["message"] = cont_msg
+            if is_swarm_conv and swarm_worker_name:
+                board_text = str(cont_msg.get("content") or "").strip() or f"Acción «{approved_tool_name or 'aprobada'}» ejecutada correctamente."
+                try:
+                    swarm_engine.post_board_message(
+                        swarm_worker_name,
+                        board_text,
+                        model=model,
+                        tools_used=merged_tools,
+                        duration_seconds=cont_dur,
+                    )
+                except Exception:
+                    pass
         self.send_json(public_result)
 
     def read_json(self) -> dict[str, Any]:

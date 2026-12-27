@@ -1510,13 +1510,22 @@ class ControlPlane {
         }
         return result.body;
       },
-      postSwarmBoard: async (agent, text, model = "", toolsUsed = []) => {
+      postSwarmBoard: async (agent, text, model = "", toolsUsed = [], durationSeconds = 0) => {
         const result = await post("swarm/board", {
           agent,
           text,
           model,
           tools_used: Array.isArray(toolsUsed) ? toolsUsed : [],
+          duration_seconds: Number(durationSeconds || 0),
         }, 30_000);
+        return isObject(result.body) ? result.body : { ok: false };
+      },
+      setSwarmWorkerState: async (name, working, toolsAdded = 0) => {
+        const result = await post("swarm/worker-state", {
+          name,
+          working: Boolean(working),
+          tools_added: Number(toolsAdded || 0),
+        }, 10_000);
         return isObject(result.body) ? result.body : { ok: false };
       },
       tts: async (text, voice = "em_alex", signal) => {
@@ -3821,6 +3830,10 @@ export default {
                 : `No se pudo completar la acción: ${actionResult.error || "error desconocido"}.`;
               const assistantMessage = { role: "assistant", model, content: summaryText, created_at: utcNow() };
               const saved = conversationId ? await worker.saveMessage(conversationId, assistantMessage) : assistantMessage;
+              if (conversationId.startsWith("swarm:")) {
+                const swarmWorker = conversationId.slice("swarm:".length).trim() || "coordinator";
+                await worker.postSwarmBoard("coordinator", `@${swarmWorker} ${summaryText} Continúa con tu tarea pendiente.`).catch(() => {});
+              }
               Object.assign(publicResult, {
                 conversation_id: conversationId,
                 model,
@@ -3831,6 +3844,13 @@ export default {
               sendJson(res, 200, publicResult);
               recordApiResult(200, { owner: "mykos-gateway" });
               return true;
+            }
+
+            const isSwarmConv = conversationId.startsWith("swarm:");
+            const swarmWorkerName = isSwarmConv ? (conversationId.slice("swarm:".length).trim() || "coordinator") : "";
+            let addedSwarmTools = 1;
+            if (isSwarmConv && swarmWorkerName && swarmWorkerName !== "coordinator") {
+              await worker.setSwarmWorkerState(swarmWorkerName, true, 0).catch(() => {});
             }
 
             controlPlane.activity.start({
@@ -3875,11 +3895,15 @@ export default {
                       now: utcNow,
                     },
                   );
+              const approvedToolName = String(record.tool_name || action.kind || "").trim();
+              const mergedTools = Array.from(new Set([...(approvedToolName ? [approvedToolName] : []), ...(continuation.tools_used || [])]));
+              addedSwarmTools = mergedTools.length;
+              const contSeconds = Math.max(0, (Date.now() - approvalContStartedAt) / 1000);
               Object.assign(publicResult, {
                 conversation_id: conversationId,
                 model,
                 done: Boolean(continuation.done ?? true),
-                tools_used: continuation.tools_used || [],
+                tools_used: mergedTools,
               });
               if (continuation.pending_action) {
                 publicResult.needs_approval = true;
@@ -3890,12 +3914,11 @@ export default {
                   content: String(continuation.proposal || "").trim() || "La siguiente acción también necesita tu aprobación.",
                 };
                 if (continuation.sources) publicResult.message.sources = continuation.sources;
-                if (conversationId.startsWith("swarm:")) {
-                  const swarmWorker = conversationId.slice("swarm:".length).trim() || "coordinator";
+                if (isSwarmConv && swarmWorkerName) {
                   const p = continuation.pending_action;
                   const pTool = String(p.tool_name || p.kind || p.title || "acción").trim();
                   const pText = `${String(continuation.proposal || "").trim() ? `${String(continuation.proposal).trim()}\n\n` : ""}@coordinator Acción sensible pendiente de aprobación: \`${pTool}\` (id: \`${p.id}\`).`;
-                  await worker.postSwarmBoard(swarmWorker, pText, model, continuation.tools_used || []).catch(() => {});
+                  await worker.postSwarmBoard(swarmWorkerName, pText, model, mergedTools, contSeconds).catch(() => {});
                 }
               } else {
                 const msg = isObject(continuation.message) ? { ...continuation.message } : { role: "assistant", model, content: "" };
@@ -3915,10 +3938,9 @@ export default {
                   msg.telemetry = telemetry;
                 }
                 publicResult.message = msg;
-                if (conversationId.startsWith("swarm:")) {
-                  const swarmWorker = conversationId.slice("swarm:".length).trim() || "coordinator";
-                  const boardText = String(msg.content || "").trim() || `Acción «${record.tool_name || action.kind || "aprobada"}» ejecutada correctamente.`;
-                  await worker.postSwarmBoard(swarmWorker, boardText, model, continuation.tools_used || []).catch(() => {});
+                if (isSwarmConv && swarmWorkerName) {
+                  const boardText = String(msg.content || "").trim() || `Acción «${approvedToolName || "aprobada"}» ejecutada correctamente.`;
+                  await worker.postSwarmBoard(swarmWorkerName, boardText, model, mergedTools, contSeconds).catch(() => {});
                 }
               }
               sendJson(res, 200, publicResult);
@@ -3938,18 +3960,16 @@ export default {
                   tools_used: [String(record.tool_name || action.kind || "")],
                   message: isObject(saved) ? saved : assistantMessage,
                 });
-                if (conversationId.startsWith("swarm:")) {
-                  const swarmWorker = conversationId.slice("swarm:".length).trim() || "coordinator";
-                  await worker.postSwarmBoard(swarmWorker, fallbackText, model, [String(record.tool_name || action.kind || "")]).catch(() => {});
+                if (isSwarmConv && swarmWorkerName) {
+                  await worker.postSwarmBoard(swarmWorkerName, fallbackText, model, [String(record.tool_name || action.kind || "")], 0).catch(() => {});
                 }
                 sendJson(res, 200, publicResult);
                 recordApiResult(200, { owner: "mykos-gateway" });
                 return true;
               }
               const continuationError = String(error?.message || error || "").trim() || "El modelo no pudo continuar después de la aprobación.";
-              if (conversationId.startsWith("swarm:")) {
-                const swarmWorker = conversationId.slice("swarm:".length).trim() || "coordinator";
-                await worker.postSwarmBoard(swarmWorker, `⚠️ Acción aprobada (${record.tool_name || action.kind || "acción"}), pero el turno no pudo continuar: ${continuationError}`, model, []).catch(() => {});
+              if (isSwarmConv && swarmWorkerName) {
+                await worker.postSwarmBoard(swarmWorkerName, `⚠️ Acción aprobada (${record.tool_name || action.kind || "acción"}), pero el turno no pudo continuar: ${continuationError}`, model, [], 0).catch(() => {});
               }
               Object.assign(publicResult, {
                 conversation_id: conversationId,
@@ -3961,6 +3981,9 @@ export default {
               recordApiResult(502, { owner: "mykos-gateway" });
               return true;
             } finally {
+              if (isSwarmConv && swarmWorkerName && swarmWorkerName !== "coordinator") {
+                await worker.setSwarmWorkerState(swarmWorkerName, false, addedSwarmTools).catch(() => {});
+              }
               controlPlane.activity.finish(activityId);
             }
           }

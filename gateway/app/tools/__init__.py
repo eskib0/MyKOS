@@ -287,6 +287,106 @@ def _prepare_panel_terminal(arguments: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_PANEL_BROWSER_OPS = {"open", "inspect", "click", "fill", "type", "key", "scroll", "reload", "back", "screenshot", "close"}
+
+
+def _prepare_panel_browser(arguments: dict[str, Any]) -> dict[str, Any]:
+    from urllib.parse import urlparse
+    from browser import BrowserError, _PROTECTED_LOCAL_PORTS, _is_loopback_host, _validate_public_url
+
+    op = str(arguments.get("operation") or "").strip().lower()
+    if op not in _PANEL_BROWSER_OPS:
+        raise ToolError(f"operation debe ser uno de: {', '.join(sorted(_PANEL_BROWSER_OPS))}.")
+
+    action: dict[str, Any] = {"kind": "panel_browser", "operation": op}
+    detail = op
+
+    if op == "open":
+        url = str(arguments.get("url") or "").strip()
+        if not url:
+            raise ToolError("Debes indicar 'url' cuando operation='open'.")
+        parsed = urlparse(url)
+        scheme = parsed.scheme.lower()
+        if scheme not in {"http", "https"} or not parsed.hostname:
+            raise ToolError("La URL debe empezar por http:// o https://.")
+        if parsed.username or parsed.password:
+            raise ToolError("No se permiten URLs con credenciales incorporadas.")
+        try:
+            port = parsed.port or (443 if scheme == "https" else 80)
+        except ValueError as err:
+            raise ToolError("Puerto no válido en la URL.") from err
+        if _is_loopback_host(parsed.hostname):
+            if port in _PROTECTED_LOCAL_PORTS:
+                raise ToolError("Acceso bloqueado a puertos internos de control de MyKOS.")
+        else:
+            try:
+                url = _validate_public_url(url)
+            except BrowserError as err:
+                raise ToolError(str(err)) from err
+        action["url"] = url
+        detail = f"open {url[:140]}"
+    elif op == "click":
+        selector = str(arguments.get("selector") or "").strip()
+        x_raw, y_raw = arguments.get("x"), arguments.get("y")
+        if selector:
+            if len(selector) > 500:
+                raise ToolError("El selector CSS es demasiado largo.")
+            action["selector"] = selector
+            detail = f"click {selector[:120]}"
+        elif x_raw is not None and y_raw is not None:
+            try:
+                action["x"] = float(x_raw)
+                action["y"] = float(y_raw)
+            except (TypeError, ValueError) as err:
+                raise ToolError("x e y deben ser números.") from err
+            detail = f"click ({int(action['x'])}, {int(action['y'])})"
+        else:
+            raise ToolError("Para operation='click' debes indicar 'selector' o las coordenadas 'x' e 'y'.")
+    elif op == "fill":
+        selector = str(arguments.get("selector") or "").strip()
+        if not selector:
+            raise ToolError("Para operation='fill' debes indicar 'selector'.")
+        if len(selector) > 500:
+            raise ToolError("El selector CSS es demasiado largo.")
+        val = "" if arguments.get("value") is None else str(arguments.get("value"))
+        if len(val) > 4000:
+            raise ToolError("El valor supera el límite de 4000 caracteres.")
+        action["selector"] = selector
+        action["value"] = val
+        detail = f"fill {selector[:80]} = {val[:60]}"
+    elif op == "type":
+        txt = str(arguments.get("text") or "")
+        if not txt:
+            raise ToolError("Para operation='type' debes indicar 'text'.")
+        if len(txt) > 4000:
+            raise ToolError("El texto supera el límite de 4000 caracteres.")
+        action["text"] = txt
+        detail = f"type {txt[:80]}"
+    elif op == "key":
+        key = str(arguments.get("key") or "Enter").strip() or "Enter"
+        action["key"] = key[:40]
+        detail = f"key {action['key']}"
+    elif op == "scroll":
+        try:
+            action["delta_y"] = float(arguments.get("delta_y", 400) if arguments.get("delta_y") is not None else 400)
+            if arguments.get("x") is not None:
+                action["x"] = float(arguments["x"])
+            if arguments.get("y") is not None:
+                action["y"] = float(arguments["y"])
+        except (TypeError, ValueError) as err:
+            raise ToolError("Parámetros de scroll no válidos.") from err
+        detail = f"scroll dy={int(action['delta_y'])}"
+
+    if arguments.get("max_chars") is not None:
+        try:
+            action["max_chars"] = max(500, min(30000, int(arguments["max_chars"])))
+        except (TypeError, ValueError):
+            pass
+
+    action["summary"] = f"Navegador del panel · {detail}"
+    return action
+
+
 def _list_allowed_roots() -> dict[str, Any]:
     return {"ok": True, "roots": allowed_root_catalog()}
 
@@ -347,6 +447,8 @@ def prepare_approval_action(name: str, arguments: dict[str, Any] | None) -> dict
             res = {"ok": True, "action": _prepare_rea_call_tool(arguments)}
         elif name == "panel_terminal":
             res = {"ok": True, "action": _prepare_panel_terminal(arguments)}
+        elif name == "panel_browser":
+            res = {"ok": True, "action": _prepare_panel_browser(arguments)}
         else:
             return {"ok": False, "error": f"No existe una acción aprobable llamada: {name}"}
 
@@ -417,6 +519,12 @@ def execute_approved_action(action: dict[str, Any]) -> dict[str, Any]:
             timeout = float(action.get("timeout", 30.0) or 30.0)
             exit_code, output = _panel_terminal_run_command(command, timeout=timeout)
             return {"ok": exit_code == 0, "exit_code": exit_code, "output": output}
+        if kind == "panel_browser":
+            from browser import BrowserError, panel_browser_tool_execute
+            try:
+                return panel_browser_tool_execute(action)
+            except BrowserError as err:
+                return {"ok": False, "action": "panel_browser", "error": str(err)}
         return {"ok": False, "error": f"Tipo de acción desconocido: {kind}"}
     except ToolError as error:
         return {"ok": False, "error": str(error)}

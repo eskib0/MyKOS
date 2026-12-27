@@ -566,6 +566,7 @@ async function pollActivity() {
     if (state.activityId !== activityId) return;
     if (data.active) renderActivity(data);
     else if (state.busy) renderActivity({ active: true, status: "working", label: "Esperando respuesta…", detail: "El servidor está terminando la petición." });
+    void _syncAgentBrowserPanel();
   } catch (_error) {
     if (state.activityId === activityId && state.busy) {
       renderActivity({ active: true, status: "error", label: "Conexión perdida", detail: "El servidor no responde al indicador de actividad." });
@@ -5717,6 +5718,8 @@ function renderApprovalsInto(container, approvals, onDecide, headingText = "Acci
       target.textContent = `Directorio: ${approval.cwd_root} / ${approval.cwd_path || "."} · máximo ${approval.timeout_seconds}s`;
     } else if (approval.kind === "panel_terminal") {
       target.textContent = `Terminal interactiva del Super Panel · máximo ${approval.timeout_seconds || 30}s`;
+    } else if (approval.kind === "panel_browser") {
+      target.textContent = `Navegador interactivo del Super Panel · operación: ${approval.operation || "open"}`;
     } else if (approval.kind === "save_memory") {
       const tags = (approval.tags || []).join(", ");
       target.textContent = `Memoria: ${approval.memory_title} · ${approval.category}${tags ? ` · ${tags}` : ""}${approval.memory_id ? " · actualizar" : " · nueva"}`;
@@ -5773,6 +5776,8 @@ function renderApprovalsInto(container, approvals, onDecide, headingText = "Acci
       preview.textContent = `${approval.content_preview || approval.summary || approval.preview_row || ""}${approval.content_truncated ? "\n… contenido recortado para la vista previa …" : ""}`;
     } else if (approval.kind === "run_powershell" || approval.kind === "panel_terminal") {
       preview.textContent = approval.command || "";
+    } else if (approval.kind === "panel_browser") {
+      preview.textContent = approval.summary || `${approval.operation || "open"} ${approval.url || approval.selector || ""}`.trim();
     } else if (approval.kind === "stop_process") {
       preview.textContent = `Se solicitará detener el proceso ${approval.process_name} (PID ${approval.pid}).\nEstado revisado: ${approval.status || "desconocido"}.\nIdentidad comprobada: ${approval.created_at_process || "no disponible"}.`;
     } else if (["start_service", "stop_service"].includes(approval.kind)) {
@@ -8543,6 +8548,37 @@ document.getElementById("terminal-restart-btn")?.addEventListener("click", async
 // --- Pestaña Navegador real Chromium (CDP interactivo) ---
 let _spBrowserViewport = { w: 1024, h: 768 };
 let _spBrowserBusy = false;
+let _spBrowserSeenSeq = 0;
+let _spBrowserPeekInFlight = false;
+
+async function _syncAgentBrowserPanel() {
+  if (_spBrowserBusy || _spBrowserPeekInFlight) return;
+  _spBrowserPeekInFlight = true;
+  try {
+    const res = await api("/api/browser-panel/action", {
+      method: "POST",
+      body: JSON.stringify({ op: "peek", since_seq: _spBrowserSeenSeq }),
+    });
+    if (!res?.ok) return;
+    if (!res.open) {
+      _spBrowserSeenSeq = Number(res.seq || 0);
+      return;
+    }
+    const seq = Number(res.seq || 0);
+    if (seq > _spBrowserSeenSeq && !res.unchanged && res.image_b64) {
+      _spBrowserSeenSeq = seq;
+      if (res.agent_driven && !spState.browserOpen) {
+        spState.browserOpen = true;
+        openRightSidebar("browser");
+      }
+      _paintBrowserFrame(res);
+    }
+  } catch {
+    // Non-fatal background sync
+  } finally {
+    _spBrowserPeekInFlight = false;
+  }
+}
 
 function _normalizeBrowserUrl(raw) {
   const s = String(raw || "").trim();
@@ -10161,6 +10197,13 @@ async function decideSwarmApproval(approvalId, decision, permissionMode = "once"
   if (!approvalId) return;
   state.approvalBusy.add(approvalId);
   renderSwarmApprovals();
+  let wakePollTimer = null;
+  if (decision === "approve") {
+    setSwarmBanner("Aprobación concedida — ejecutando acción y reanudando automáticamente al agente…");
+    wakePollTimer = window.setTimeout(() => {
+      void loadSwarmStatus({ schedule: true });
+    }, 650);
+  }
   try {
     const result = await api(`/api/approvals/${encodeURIComponent(approvalId)}/${decision}`, {
       method: "POST",
@@ -10175,13 +10218,14 @@ async function decideSwarmApproval(approvalId, decision, permissionMode = "once"
     } else if (decision === "reject") {
       setSwarmBanner("Acción rechazada y notificada en el tablero del Swarm.");
     } else {
-      setSwarmBanner("Acción aprobada y ejecutada; resultado publicado en el Swarm.");
+      setSwarmBanner("Acción aprobada, turno del agente completado y publicado en el Swarm.");
     }
     await loadSwarmApprovals();
     await loadSwarmStatus({ schedule: true });
   } catch (error) {
     setSwarmBanner(error.message || "No se pudo resolver la aprobación del Swarm.", true);
   } finally {
+    if (wakePollTimer) window.clearTimeout(wakePollTimer);
     state.approvalBusy.delete(approvalId);
     renderSwarmApprovals();
   }
@@ -10195,6 +10239,7 @@ async function loadSwarmStatus({ schedule = true } = {}) {
     setSwarmBanner("");
     applySwarmData(data);
     await loadSwarmApprovals();
+    void _syncAgentBrowserPanel();
   } catch (error) {
     if (elements.swarmPage && !elements.swarmPage.hidden) {
       setSwarmBanner(error.message || "No se pudo cargar el estado del Swarm.", true);

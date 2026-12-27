@@ -31,6 +31,7 @@ SENSITIVE_TOOL_NAMES = {
     "revoke_node",
     "rea_call_tool",
     "panel_terminal",
+    "panel_browser",
 }
 
 TOOL_SCHEMAS = [
@@ -1386,6 +1387,65 @@ TOOL_SCHEMAS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "panel_browser",
+            "description": (
+                "Controla en vivo el navegador Chromium del Super Panel de MyKOS (permite probar apps web locales en 127.0.0.1/localhost "
+                "y páginas públicas, inspeccionar elementos interactivos con sus selectores CSS, errores de consola JS y fallos HTTP 4xx/5xx, "
+                "hacer clic, rellenar formularios, desplazarse y tomar capturas visuales)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "operation": {
+                        "type": "string",
+                        "enum": ["open", "inspect", "click", "fill", "type", "key", "scroll", "reload", "back", "screenshot", "close"],
+                        "description": "Operación a realizar en el navegador del panel.",
+                    },
+                    "url": {
+                        "type": "string",
+                        "description": "URL http/https a abrir cuando operation='open' (admite http://127.0.0.1:PUERTO para apps locales).",
+                    },
+                    "selector": {
+                        "type": "string",
+                        "description": "Selector CSS del elemento para operation='click' o operation='fill' (obtenido con 'open' o 'inspect').",
+                    },
+                    "value": {
+                        "type": "string",
+                        "description": "Valor a introducir o seleccionar en el campo cuando operation='fill'.",
+                    },
+                    "text": {
+                        "type": "string",
+                        "description": "Texto a teclear en el elemento con foco cuando operation='type'.",
+                    },
+                    "key": {
+                        "type": "string",
+                        "description": "Tecla a pulsar cuando operation='key' (ej. Enter, Tab, Escape, Backspace, ArrowDown).",
+                    },
+                    "x": {
+                        "type": "number",
+                        "description": "Coordenada X opcional para 'click' (si no se usa selector) o 'scroll'.",
+                    },
+                    "y": {
+                        "type": "number",
+                        "description": "Coordenada Y opcional para 'click' (si no se usa selector) o 'scroll'.",
+                    },
+                    "delta_y": {
+                        "type": "number",
+                        "description": "Desplazamiento vertical en píxeles para operation='scroll' (positivo baja, negativo sube).",
+                    },
+                    "max_chars": {
+                        "type": "integer",
+                        "description": "Límite de caracteres de texto visible devuelto en 'open' o 'inspect' (por defecto 6000).",
+                    },
+                },
+                "required": ["operation"],
+                "additionalProperties": False,
+            },
+        },
+    },
 ]
 
 
@@ -1732,6 +1792,11 @@ def tool_catalog() -> list[dict[str, str]]:
             "name": "panel_terminal",
             "description": "Ejecuta un comando en la terminal PTY del panel derecho de MyKOS.",
             "scope": "Ejecución local · terminal del panel · requiere aprobación",
+        },
+        {
+            "name": "panel_browser",
+            "description": "Controla e inspecciona en vivo el navegador Chromium del panel derecho (DOM, clics, formularios, consola JS y capturas).",
+            "scope": "Navegador interactivo del panel · local/web · requiere aprobación",
         },
     ]
 

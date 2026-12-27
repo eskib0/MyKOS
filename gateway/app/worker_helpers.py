@@ -98,6 +98,18 @@ def _approval_public_view(record: dict[str, Any]) -> dict[str, Any]:
             "created_at": record.get("created_at", ""),
             "expires_at": record.get("expires_at", ""),
         }
+    if kind == "panel_browser":
+        return {
+            "id": record.get("id", ""),
+            "kind": kind,
+            "title": "Interactuar con navegador del panel",
+            "operation": action.get("operation", ""),
+            "url": action.get("url", ""),
+            "selector": action.get("selector", ""),
+            "summary": action.get("summary", ""),
+            "created_at": record.get("created_at", ""),
+            "expires_at": record.get("expires_at", ""),
+        }
     if kind == "save_memory":
         content = str(action.get("content", ""))
         preview_limit = 8_000

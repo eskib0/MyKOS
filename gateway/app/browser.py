@@ -132,6 +132,10 @@ class _WebSocket:
         self.pending: dict[int, dict[str, Any]] = {}
         self.pending_cond = threading.Condition()
         self.next_id = 1
+        self.console_errors: list[str] = []
+        self.network_failures: list[str] = []
+        self.dialogs: list[str] = []
+        self._req_urls: dict[str, str] = {}
         key = base64.b64encode(os.urandom(16)).decode("ascii")
         path = parsed.path or "/"
         if parsed.query:
@@ -242,6 +246,13 @@ class _WebSocket:
                 except Exception:
                     pass
                 continue
+            method_name = str(message.get("method") or "")
+            if method_name:
+                try:
+                    self._handle_cdp_event(method_name, message.get("params") if isinstance(message.get("params"), dict) else {})
+                except Exception:
+                    pass
+                continue
             msg_id = message.get("id")
             if isinstance(msg_id, int):
                 with self.pending_cond:
@@ -313,6 +324,81 @@ class _WebSocket:
                 command["params"]["errorReason"] = "BlockedByClient"
         self._send_frame(1, json.dumps(command).encode("utf-8"))
 
+    def _record_capped(self, bucket: list[str], item: str, limit: int = 40) -> None:
+        clean = (item or "").strip()
+        if not clean:
+            return
+        if clean not in bucket:
+            bucket.append(clean[:400])
+            if len(bucket) > limit:
+                del bucket[: len(bucket) - limit]
+
+    def clear_telemetry(self) -> None:
+        self.console_errors.clear()
+        self.network_failures.clear()
+        self.dialogs.clear()
+        self._req_urls.clear()
+
+    def _handle_cdp_event(self, method: str, params: dict[str, Any]) -> None:
+        if method == "Page.javascriptDialogOpening":
+            dlg_type = str(params.get("type") or "dialog")
+            dlg_msg = str(params.get("message") or "").strip()
+            self._record_capped(self.dialogs, f"[{dlg_type}] {dlg_msg}")
+            with self.pending_cond:
+                cid = self.next_id
+                self.next_id += 1
+            cmd = {"id": cid, "method": "Page.handleJavaScriptDialog", "params": {"accept": True}}
+            self._send_frame(1, json.dumps(cmd).encode("utf-8"))
+            return
+        if method == "Runtime.exceptionThrown":
+            details = params.get("exceptionDetails") if isinstance(params.get("exceptionDetails"), dict) else {}
+            exc = details.get("exception") if isinstance(details.get("exception"), dict) else {}
+            desc = str(exc.get("description") or details.get("text") or "JS Exception").strip()
+            url = str(details.get("url") or "").strip()
+            line = details.get("lineNumber")
+            loc = f" ({url}:{line + 1})" if url and isinstance(line, int) else (f" ({url})" if url else "")
+            self._record_capped(self.console_errors, f"{desc}{loc}")
+            return
+        if method == "Runtime.consoleAPICalled":
+            ctype = str(params.get("type") or "").lower()
+            if ctype in {"error", "assert"}:
+                args = params.get("args") if isinstance(params.get("args"), list) else []
+                parts = [str(a.get("value") if "value" in a else (a.get("description") or "")) for a in args if isinstance(a, dict)]
+                txt = " ".join(p for p in parts if p).strip()
+                if txt:
+                    self._record_capped(self.console_errors, f"console.{ctype}: {txt}")
+            return
+        if method == "Log.entryAdded":
+            entry = params.get("entry") if isinstance(params.get("entry"), dict) else {}
+            if str(entry.get("level") or "").lower() == "error":
+                txt = str(entry.get("text") or "").strip()
+                url = str(entry.get("url") or "").strip()
+                if txt and "BlockedByClient" not in txt:
+                    self._record_capped(self.console_errors, f"{txt}" + (f" [{url}]" if url else ""))
+            return
+        if method == "Network.requestWillBeSent":
+            req_id = str(params.get("requestId") or "")
+            req = params.get("request") if isinstance(params.get("request"), dict) else {}
+            url = str(req.get("url") or "")
+            if req_id and url:
+                if len(self._req_urls) > 200:
+                    self._req_urls.clear()
+                self._req_urls[req_id] = url
+            return
+        if method == "Network.responseReceived":
+            resp = params.get("response") if isinstance(params.get("response"), dict) else {}
+            status = int(resp.get("status") or 0)
+            url = str(resp.get("url") or "")
+            if status >= 400 and url and not url.endswith("/favicon.ico"):
+                self._record_capped(self.network_failures, f"HTTP {status} {url}")
+            return
+        if method == "Network.loadingFailed":
+            err_txt = str(params.get("errorText") or "").strip()
+            req_id = str(params.get("requestId") or "")
+            url = self._req_urls.get(req_id, "")
+            if err_txt and err_txt not in {"net::ERR_ABORTED", "net::ERR_BLOCKED_BY_CLIENT"} and not url.endswith("/favicon.ico"):
+                self._record_capped(self.network_failures, f"{err_txt}" + (f" {url}" if url else ""))
+
     def close(self) -> None:
         self.closed = True
         cond = getattr(self, "pending_cond", None)
@@ -326,13 +412,17 @@ class _WebSocket:
 
 
 class _BrowserController:
-    def __init__(self) -> None:
+    def __init__(self, *, allow_panel_loopback: bool = False) -> None:
+        self.allow_panel_loopback = bool(allow_panel_loopback)
         self.lock = threading.RLock()
         self.process: subprocess.Popen[Any] | None = None
         self.port = 0
         self.profile: Path | None = None
         self.target_url = ""
         self.ws: _WebSocket | None = None
+        self.frame_seq = 0
+        self.last_frame: dict[str, Any] = {}
+        self.agent_driven = False
 
     def _find_executable(self) -> str:
         candidates = [
@@ -381,10 +471,7 @@ class _BrowserController:
         executable = self._find_executable()
         self.port = self._free_port()
         self.profile = Path(tempfile.mkdtemp(prefix="mykos-browser-"))
-        host_rules = ", ".join([
-            "MAP localhost ~NOTFOUND",
-            "MAP *.localhost ~NOTFOUND",
-            "MAP 127.* ~NOTFOUND",
+        rule_items = [
             "MAP 10.* ~NOTFOUND",
             "MAP 192.168.* ~NOTFOUND",
             "MAP 172.16.* ~NOTFOUND",
@@ -405,14 +492,21 @@ class _BrowserController:
             "MAP 172.31.* ~NOTFOUND",
             "MAP 169.254.* ~NOTFOUND",
             "MAP 0.0.0.0 ~NOTFOUND",
-            "MAP [::1] ~NOTFOUND",
             "MAP [fe80:*] ~NOTFOUND",
             "MAP [fc*] ~NOTFOUND",
             "MAP [fd*] ~NOTFOUND",
             "MAP [::ffff:*] ~NOTFOUND",
             "MAP *.local ~NOTFOUND",
             "MAP *.internal ~NOTFOUND",
-        ])
+        ]
+        if not self.allow_panel_loopback:
+            rule_items = [
+                "MAP localhost ~NOTFOUND",
+                "MAP *.localhost ~NOTFOUND",
+                "MAP 127.* ~NOTFOUND",
+                "MAP [::1] ~NOTFOUND",
+            ] + rule_items
+        host_rules = ", ".join(rule_items)
         command = [
             executable,
             "--headless=new",
@@ -507,6 +601,14 @@ class _BrowserController:
             try:
                 ws.call("Page.enable")
                 ws.call("Runtime.enable")
+                try:
+                    ws.call("Network.enable")
+                except Exception:
+                    pass
+                try:
+                    ws.call("Log.enable")
+                except Exception:
+                    pass
                 ws.call("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True})
                 ws.call("Fetch.enable", {"patterns": [{"urlPattern": "*", "requestStage": "Request"}]})
                 ws.call("Page.addScriptToEvaluateOnNewDocument", {
@@ -601,14 +703,19 @@ class _BrowserController:
         img_b64 = str((shot.get("data") if isinstance(shot, dict) else "") or "")
         url, title = self._panel_meta(ws)
         self.target_url = url
-        return {
+        self.frame_seq += 1
+        frame = {
             "ok": True,
             "url": url,
             "title": title,
             "width": w,
             "height": h,
             "image_b64": img_b64,
+            "seq": self.frame_seq,
+            "agent_driven": self.agent_driven,
         }
+        self.last_frame = frame
+        return frame
 
     def panel_open(self, url: str, width: int = 1024, height: int = 768) -> dict[str, Any]:
         clean = str(url or "").strip()
@@ -637,6 +744,14 @@ class _BrowserController:
                 self.ws = ws
                 ws.call("Page.enable")
                 ws.call("Runtime.enable")
+                try:
+                    ws.call("Network.enable")
+                except Exception:
+                    pass
+                try:
+                    ws.call("Log.enable")
+                except Exception:
+                    pass
                 ws.call("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True})
                 ws.call("Fetch.enable", {"patterns": [{"urlPattern": "*", "requestStage": "Request"}]})
                 ws.call("Page.addScriptToEvaluateOnNewDocument", {
@@ -669,6 +784,7 @@ class _BrowserController:
             ws.panel_mode = True
             ws.cdp_port = self.port
             ws.allowed_local_origin = explicit_local_origin
+            ws.clear_telemetry()
             self._panel_size = None
             w = max(360, min(1600, int(width or 1024)))
             h = max(320, min(1200, int(height or 768)))
@@ -784,11 +900,233 @@ class _BrowserController:
             if self.ws is None:
                 raise BrowserError("No hay ninguna página abierta.")
             ws = self.ws
+            ws.clear_telemetry()
             ws.call("Page.reload")
             time.sleep(0.55)
             return self._panel_capture_unlocked(ws, width, height)
 
+    def panel_peek(self, since_seq: int = 0) -> dict[str, Any]:
+        with self.lock:
+            if self.ws is None or not self.last_frame:
+                return {"ok": True, "open": False, "seq": self.frame_seq, "agent_driven": False}
+            if int(since_seq or 0) >= self.frame_seq:
+                return {
+                    "ok": True,
+                    "open": True,
+                    "seq": self.frame_seq,
+                    "url": self.target_url,
+                    "agent_driven": self.agent_driven,
+                    "unchanged": True,
+                }
+            return {**self.last_frame, "open": True, "unchanged": False}
+
+    def panel_inspect(self, max_chars: int = 8000) -> dict[str, Any]:
+        limit = max(500, min(int(max_chars or 8000), MAX_BROWSER_TEXT_CHARS))
+        expr = """
+(() => {
+  function cssSel(el) {
+    if (el.id && /^[A-Za-z][A-Za-z0-9_:\\-.]*$/.test(el.id)) return '#' + CSS.escape(el.id);
+    const tag = el.tagName.toLowerCase();
+    const name = el.getAttribute('name');
+    if (name && document.querySelectorAll(tag + '[name="' + CSS.escape(name) + '"]').length === 1) {
+      return tag + '[name="' + CSS.escape(name) + '"]';
+    }
+    const parts = [];
+    let cur = el;
+    while (cur && cur.nodeType === 1 && parts.length < 5) {
+      let part = cur.tagName.toLowerCase();
+      if (cur.id && /^[A-Za-z][A-Za-z0-9_:\\-.]*$/.test(cur.id)) {
+        parts.unshift('#' + CSS.escape(cur.id));
+        break;
+      }
+      const parent = cur.parentElement;
+      if (parent) {
+        const sibs = Array.from(parent.children).filter(c => c.tagName === cur.tagName);
+        if (sibs.length > 1) part += ':nth-of-type(' + (sibs.indexOf(cur) + 1) + ')';
+      }
+      parts.unshift(part);
+      cur = parent;
+    }
+    return parts.join(' > ');
+  }
+  const nodes = Array.from(document.querySelectorAll('button, a[href], input, select, textarea, [role="button"]'));
+  const items = [];
+  for (const el of nodes) {
+    if (items.length >= 60) break;
+    const st = window.getComputedStyle(el);
+    if (st.display === 'none' || st.visibility === 'hidden') continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 && r.height < 2) continue;
+    const tag = el.tagName.toLowerCase();
+    let label = el.getAttribute('aria-label') || el.getAttribute('title') || '';
+    if (!label && el.id) {
+      const lb = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+      if (lb) label = (lb.innerText || lb.textContent || '').trim();
+    }
+    if (!label) {
+      const parentLb = el.closest('label');
+      if (parentLb) label = (parentLb.innerText || parentLb.textContent || '').trim();
+    }
+    const text = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
+    items.push({
+      tag,
+      type: el.getAttribute('type') || '',
+      selector: cssSel(el),
+      text,
+      label: label.replace(/\\s+/g, ' ').trim().slice(0, 100),
+      placeholder: (el.getAttribute('placeholder') || '').slice(0, 80),
+      value: ('value' in el && el.value !== undefined) ? String(el.value).slice(0, 120) : '',
+      disabled: Boolean(el.disabled),
+      x: Math.round(r.left + r.width / 2),
+      y: Math.round(r.top + r.height / 2)
+    });
+  }
+  const bodyText = (document.body ? (document.body.innerText || document.body.textContent || '') : '')
+    .replace(/[ \\t]+/g, ' ')
+    .replace(/\\n{3,}/g, '\\n\\n')
+    .trim();
+  return JSON.stringify({
+    url: location.href,
+    title: document.title || '',
+    ready_state: document.readyState,
+    text: bodyText,
+    interactive_elements: items
+  });
+})()
+"""
+        with self.lock:
+            if self.ws is None:
+                raise BrowserError("No hay ninguna página abierta en el navegador del panel. Usa primero operation='open'.")
+            ws = self.ws
+            res = ws.call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
+            val = (res.get("result") or {}).get("value") if isinstance(res, dict) else None
+            if not isinstance(val, str):
+                raise BrowserError("No se pudo inspeccionar el DOM de la página.")
+            data = json.loads(val)
+            txt = str(data.get("text") or "")
+            return {
+                "ok": True,
+                "operation": "inspect",
+                "url": str(data.get("url") or self.target_url),
+                "title": str(data.get("title") or ""),
+                "ready_state": str(data.get("ready_state") or ""),
+                "text": txt[:limit] + ("…" if len(txt) > limit else ""),
+                "truncated": len(txt) > limit,
+                "interactive_elements": data.get("interactive_elements") or [],
+                "console_errors": list(ws.console_errors),
+                "network_failures": list(ws.network_failures),
+                "dialogs": list(ws.dialogs),
+            }
+
+    def panel_click_selector(self, selector: str, width: int = 1024, height: int = 768) -> dict[str, Any]:
+        sel_json = json.dumps(str(selector or "").strip())
+        expr = f"""
+(() => {{
+  const el = document.querySelector({sel_json});
+  if (!el) return JSON.stringify({{ok: false, error: 'No se encontró ningún elemento para selector: ' + {sel_json}}});
+  el.scrollIntoView({{block: 'center', inline: 'center'}});
+  const r = el.getBoundingClientRect();
+  if (r.width < 2 || r.height < 2) {{
+    el.click();
+    return JSON.stringify({{ok: true, direct: true, x: 0, y: 0, text: (el.innerText || el.value || '').trim().slice(0, 80)}});
+  }}
+  return JSON.stringify({{
+    ok: true,
+    direct: false,
+    x: Math.round(r.left + r.width / 2),
+    y: Math.round(r.top + r.height / 2),
+    text: (el.innerText || el.value || '').trim().slice(0, 80)
+  }});
+}})()
+"""
+        with self.lock:
+            if self.ws is None:
+                raise BrowserError("No hay ninguna página abierta en el navegador del panel.")
+            ws = self.ws
+            res = ws.call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
+            val = (res.get("result") or {}).get("value") if isinstance(res, dict) else None
+            info = json.loads(val) if isinstance(val, str) else {"ok": False, "error": "Fallo evaluando selector."}
+            if not info.get("ok"):
+                raise BrowserError(str(info.get("error") or "Elemento no encontrado."))
+            if not info.get("direct"):
+                px, py = float(info.get("x") or 0), float(info.get("y") or 0)
+                ws.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": px, "y": py})
+                ws.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": px, "y": py, "button": "left", "clickCount": 1})
+                ws.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": px, "y": py, "button": "left", "clickCount": 1})
+            time.sleep(0.32)
+            frame = self._panel_capture_unlocked(ws, width, height)
+            return {
+                "ok": True,
+                "url": frame["url"],
+                "title": frame["title"],
+                "clicked_selector": selector,
+                "x": info.get("x", 0),
+                "y": info.get("y", 0),
+                "element_text": info.get("text", ""),
+                "image_b64": frame["image_b64"],
+            }
+
+    def panel_fill(self, selector: str, value: str, width: int = 1024, height: int = 768) -> dict[str, Any]:
+        sel_json = json.dumps(str(selector or "").strip())
+        val_json = json.dumps("" if value is None else str(value))
+        expr = f"""
+(() => {{
+  const el = document.querySelector({sel_json});
+  if (!el) return JSON.stringify({{ok: false, error: 'No se encontró ningún campo para selector: ' + {sel_json}}});
+  el.scrollIntoView({{block: 'center', inline: 'center'}});
+  el.focus();
+  const tag = el.tagName.toLowerCase();
+  const v = {val_json};
+  if (tag === 'select') {{
+    const opts = Array.from(el.options || []);
+    let match = opts.find(o => o.value === v)
+      || opts.find(o => o.value.toLowerCase() === v.toLowerCase())
+      || opts.find(o => (o.textContent || '').trim().toLowerCase() === v.toLowerCase())
+      || opts.find(o => (o.textContent || '').trim().toLowerCase().includes(v.toLowerCase()));
+    if (!match) return JSON.stringify({{ok: false, error: 'Opción no encontrada en <select>: ' + v}});
+    el.value = match.value;
+    el.dispatchEvent(new Event('input', {{bubbles: true}}));
+    el.dispatchEvent(new Event('change', {{bubbles: true}}));
+    return JSON.stringify({{ok: true, value: el.value}});
+  }}
+  if (el.type === 'checkbox') {{
+    el.checked = ['true', '1', 'yes', 'on', 'si', 'sí'].includes(v.trim().toLowerCase());
+    el.dispatchEvent(new Event('input', {{bubbles: true}}));
+    el.dispatchEvent(new Event('change', {{bubbles: true}}));
+    return JSON.stringify({{ok: true, value: String(el.checked)}});
+  }}
+  const proto = tag === 'textarea' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+  if (setter) setter.call(el, v);
+  else el.value = v;
+  el.dispatchEvent(new Event('input', {{bubbles: true}}));
+  el.dispatchEvent(new Event('change', {{bubbles: true}}));
+  return JSON.stringify({{ok: true, value: String(el.value)}});
+}})()
+"""
+        with self.lock:
+            if self.ws is None:
+                raise BrowserError("No hay ninguna página abierta en el navegador del panel.")
+            ws = self.ws
+            res = ws.call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
+            val = (res.get("result") or {}).get("value") if isinstance(res, dict) else None
+            info = json.loads(val) if isinstance(val, str) else {"ok": False, "error": "Fallo al rellenar campo."}
+            if not info.get("ok"):
+                raise BrowserError(str(info.get("error") or "No se pudo rellenar el campo."))
+            time.sleep(0.2)
+            frame = self._panel_capture_unlocked(ws, width, height)
+            return {
+                "ok": True,
+                "url": frame["url"],
+                "title": frame["title"],
+                "filled_selector": selector,
+                "value": info.get("value", ""),
+                "image_b64": frame["image_b64"],
+            }
+
     def close(self) -> None:
+        self.last_frame = {}
+        self.agent_driven = False
         if self.ws is not None:
             self.ws.close()
             self.ws = None
@@ -858,11 +1196,13 @@ def browser_close() -> dict[str, Any]:
     return {"ok": True, "action": "browser_close", "closed": True}
 
 
-_PANEL_BROWSER = _BrowserController()
+_PANEL_BROWSER = _BrowserController(allow_panel_loopback=True)
 
 
 def panel_browser_action(payload: dict[str, Any]) -> dict[str, Any]:
     op = str(payload.get("op") or "").strip().lower()
+    if op == "peek":
+        return _PANEL_BROWSER.panel_peek(int(payload.get("since_seq") or 0))
     w = int(payload.get("width") or 1024)
     h = int(payload.get("height") or 768)
     if op == "open":
@@ -891,3 +1231,138 @@ def panel_browser_action(payload: dict[str, Any]) -> dict[str, Any]:
         _PANEL_BROWSER.close()
         return {"ok": True, "closed": True}
     raise BrowserError("Acción de navegador no reconocida.")
+
+
+def panel_browser_tool_execute(action: dict[str, Any]) -> dict[str, Any]:
+    """Ejecuta una acción interactiva del agente sobre el navegador del Super Panel."""
+    op = str(action.get("operation") or "").strip().lower()
+    w, h = 1024, 768
+    _PANEL_BROWSER.agent_driven = True
+
+    def _telemetry() -> dict[str, Any]:
+        ws = _PANEL_BROWSER.ws
+        if ws is None:
+            return {"console_errors": [], "network_failures": [], "dialogs": []}
+        return {
+            "console_errors": list(ws.console_errors),
+            "network_failures": list(ws.network_failures),
+            "dialogs": list(ws.dialogs),
+        }
+
+    if op == "open":
+        frame = _PANEL_BROWSER.panel_open(str(action.get("url") or ""), w, h)
+        insp = _PANEL_BROWSER.panel_inspect(int(action.get("max_chars") or 6000))
+        return {
+            "ok": True,
+            "action": "panel_browser",
+            "operation": "open",
+            "url": frame["url"],
+            "title": frame["title"],
+            "text": insp["text"],
+            "truncated": insp["truncated"],
+            "interactive_elements": insp["interactive_elements"],
+            **_telemetry(),
+        }
+    if op == "inspect":
+        res = _PANEL_BROWSER.panel_inspect(int(action.get("max_chars") or 8000))
+        return {"action": "panel_browser", **res}
+    if op == "click":
+        selector = str(action.get("selector") or "").strip()
+        if selector:
+            res = _PANEL_BROWSER.panel_click_selector(selector, w, h)
+            return {
+                "ok": True,
+                "action": "panel_browser",
+                "operation": "click",
+                "url": res["url"],
+                "title": res["title"],
+                "selector": selector,
+                "x": res["x"],
+                "y": res["y"],
+                "element_text": res["element_text"],
+                **_telemetry(),
+            }
+        frame = _PANEL_BROWSER.panel_click(float(action.get("x") or 0), float(action.get("y") or 0), w, h)
+        return {
+            "ok": True,
+            "action": "panel_browser",
+            "operation": "click",
+            "url": frame["url"],
+            "title": frame["title"],
+            "x": float(action.get("x") or 0),
+            "y": float(action.get("y") or 0),
+            **_telemetry(),
+        }
+    if op == "fill":
+        res = _PANEL_BROWSER.panel_fill(str(action.get("selector") or ""), str(action.get("value") or ""), w, h)
+        return {
+            "ok": True,
+            "action": "panel_browser",
+            "operation": "fill",
+            "url": res["url"],
+            "title": res["title"],
+            "selector": res["filled_selector"],
+            "value": res["value"],
+            **_telemetry(),
+        }
+    if op == "type":
+        frame = _PANEL_BROWSER.panel_type(str(action.get("text") or ""), w, h)
+        return {
+            "ok": True,
+            "action": "panel_browser",
+            "operation": "type",
+            "url": frame["url"],
+            "title": frame["title"],
+            **_telemetry(),
+        }
+    if op == "key":
+        frame = _PANEL_BROWSER.panel_key(str(action.get("key") or "Enter"), w, h)
+        return {
+            "ok": True,
+            "action": "panel_browser",
+            "operation": "key",
+            "key": str(action.get("key") or "Enter"),
+            "url": frame["url"],
+            "title": frame["title"],
+            **_telemetry(),
+        }
+    if op == "scroll":
+        frame = _PANEL_BROWSER.panel_scroll(
+            float(action.get("x") if action.get("x") is not None else w / 2),
+            float(action.get("y") if action.get("y") is not None else h / 2),
+            float(action.get("delta_y") if action.get("delta_y") is not None else 400),
+            w,
+            h,
+        )
+        return {
+            "ok": True,
+            "action": "panel_browser",
+            "operation": "scroll",
+            "url": frame["url"],
+            "title": frame["title"],
+            **_telemetry(),
+        }
+    if op == "back":
+        frame = _PANEL_BROWSER.panel_back(w, h)
+        return {"ok": True, "action": "panel_browser", "operation": "back", "url": frame["url"], "title": frame["title"], **_telemetry()}
+    if op == "reload":
+        frame = _PANEL_BROWSER.panel_reload(w, h)
+        return {"ok": True, "action": "panel_browser", "operation": "reload", "url": frame["url"], "title": frame["title"], **_telemetry()}
+    if op == "screenshot":
+        frame = _PANEL_BROWSER.panel_frame(w, h)
+        return {
+            "ok": True,
+            "action": "panel_browser",
+            "operation": "screenshot",
+            "url": frame["url"],
+            "title": frame["title"],
+            "width": frame["width"],
+            "height": frame["height"],
+            "_image_base64": frame["image_b64"],
+            "_image_mime_type": "image/jpeg",
+            **_telemetry(),
+        }
+    if op == "close":
+        _PANEL_BROWSER.close()
+        return {"ok": True, "action": "panel_browser", "operation": "close", "closed": True}
+    raise BrowserError(f"Operación de panel_browser no soportada: {op}")

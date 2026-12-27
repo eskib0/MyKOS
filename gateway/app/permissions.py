@@ -83,6 +83,11 @@ def permission_descriptor(tool_name: str, action: dict[str, Any]) -> dict[str, A
         resource = "panel_terminal"
         match.update({"command": command})
         summary = f"Terminal del panel ({timeout}s) · {command[:180]}"
+    elif kind == "panel_browser":
+        category = "browser"
+        op = str(action.get("operation", "")).strip()
+        resource = "panel_browser"
+        summary = str(action.get("summary") or f"Navegador del panel · {op}")[:200]
     elif kind in {"start_service", "stop_service"}:
         category = "service"
         resource = str(action.get("service", "")).strip()
@@ -161,6 +166,8 @@ def allowed_modes(descriptor: dict[str, Any]) -> list[str]:
         if cmd and not _DANGEROUS_SHELL_RE.search(cmd):
             return ["once", "permanent"]
         return ["once"]
+    if operation == "panel_browser":
+        return ["once", "permanent"]
     if operation in {
         "delete_memory",
         "delete_ollama_model",

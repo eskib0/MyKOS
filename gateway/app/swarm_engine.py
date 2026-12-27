@@ -1057,6 +1057,31 @@ def add_worker(
     return get_swarm_status()
 
 
+def set_worker_transient_state(name: str, working: bool, tools_added: int = 0) -> dict[str, Any]:
+    """Marca un worker como working/waiting durante una reanudación tras aprobación de herramienta."""
+    clean = normalize_agent_name(name)
+    if not clean or clean == "coordinator":
+        return {"ok": False, "error": "Agente no válido."}
+    with _RUNTIME_LOCK:
+        has_pending = clean in _PENDING_WAKE
+        active_thr = _ACTIVE_THREADS.get(clean)
+        thread_alive = active_thr is not None and active_thr.is_alive()
+    with _STATE_LOCK:
+        state = _load_state()
+        member = state.get("members", {}).get(clean)
+        if not member or member.get("state") == "killed":
+            return {"ok": False, "error": "El agente no existe o fue detenido."}
+        if tools_added > 0:
+            member["tools_used_count"] = int(member.get("tools_used_count") or 0) + int(tools_added)
+        if working:
+            member["state"] = "working"
+            member["last_error"] = ""
+        elif not has_pending and not thread_alive:
+            member["state"] = "waiting"
+        _save_state(state)
+    return {"ok": True, "name": clean, "state": member["state"]}
+
+
 def post_board_message(
     agent: str,
     text: str,

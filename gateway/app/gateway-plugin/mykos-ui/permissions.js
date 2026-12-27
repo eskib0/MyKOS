@@ -54,6 +54,12 @@ export function permissionDescriptor(toolName, action) {
     resource = "panel_terminal";
     match = { kind, command };
     summary = `Terminal del panel (${timeout}s) · ${command.slice(0, 180)}`;
+  } else if (kind === "panel_browser") {
+    category = "browser";
+    const op = String(safe.operation || "").trim();
+    resource = "panel_browser";
+    match = { kind };
+    summary = String(safe.summary || `Navegador del panel · ${op}`).slice(0, 200);
   } else if (["start_service", "stop_service"].includes(kind)) {
     category = "service";
     resource = String(safe.service || "").trim();
@@ -135,6 +141,10 @@ export function allowedModes(descriptor) {
       return ["once", "permanent"];
     }
     return ["once"];
+  }
+
+  if (operation === "panel_browser") {
+    return ["once", "permanent"];
   }
 
   if (new Set([
@@ -487,6 +497,7 @@ function publicApproval(record) {
     research_note: "Guardar ficha de investigación",
     run_powershell: "Ejecutar comando de terminal",
     panel_terminal: "Ejecutar en terminal del panel",
+    panel_browser: "Interactuar con navegador del panel",
     save_memory: action.memory_id ? "Actualizar memoria" : "Guardar memoria",
     delete_memory: "Eliminar memoria",
     stop_process: "Detener proceso",
