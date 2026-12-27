@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -602,5 +603,159 @@ def _execute_git_commit(action: dict[str, Any]) -> dict[str, Any]:
             "remaining_status": after["raw"],
             "clean": not _git_status_changes(after["raw"]),
         }
+
+
+_GH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+
+
+def _gh_api_get(endpoint: str, *, timeout: int = 15) -> Any:
+    gh = shutil.which("gh.exe") or shutil.which("gh")
+    if not gh:
+        raise ToolError("GitHub CLI (`gh`) no está instalado o no está en PATH.")
+
+    env = os.environ.copy()
+    if "GH_CONFIG_DIR" not in env:
+        default_cfg = Path.home() / ".config" / "gh"
+        if default_cfg.is_dir():
+            env["GH_CONFIG_DIR"] = str(default_cfg)
+
+    proc = subprocess.run(
+        [gh, "api", "--method", "GET", endpoint],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env=env,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()[:400]
+        if "401" in detail or "auth login" in detail.lower() or "not logged" in detail.lower():
+            raise ToolError("GitHub CLI (`gh`) no está autenticado. Ejecuta `gh auth login` primero.")
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except (ValueError, TypeError):
+        return None
+
+
+def _github_repo_stats(arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Consulta estadísticas de solo lectura (estrellas, clones 14d, visitas 14d y descargas de Releases) vía `gh api`."""
+    args = arguments or {}
+    raw_owner = str(args.get("owner", "")).strip()
+    raw_repo = str(args.get("repo", "")).strip()
+    include_private = bool(args.get("include_private", False))
+
+    if raw_repo and "/" in raw_repo:
+        parts = raw_repo.split("/", 1)
+        if not raw_owner:
+            raw_owner = parts[0].strip()
+        raw_repo = parts[1].strip()
+
+    if raw_owner and not _GH_SEGMENT_RE.match(raw_owner):
+        raise ToolError(f"Propietario de GitHub no válido: '{raw_owner}'.")
+    if raw_repo and not _GH_SEGMENT_RE.match(raw_repo):
+        raise ToolError(f"Nombre de repositorio GitHub no válido: '{raw_repo}'.")
+
+    owner = raw_owner
+    if not owner:
+        user_info = _gh_api_get("user")
+        if not isinstance(user_info, dict) or not user_info.get("login"):
+            raise ToolError("No se pudo detectar el usuario autenticado en GitHub (`gh api user`).")
+        owner = str(user_info["login"]).strip()
+
+    if raw_repo:
+        single = _gh_api_get(f"repos/{owner}/{raw_repo}")
+        if not isinstance(single, dict) or not single.get("full_name"):
+            raise ToolError(f"No se encontró el repositorio '{owner}/{raw_repo}' en GitHub.")
+        repo_list = [single]
+    else:
+        fetched = _gh_api_get(f"users/{owner}/repos?per_page=100&sort=updated")
+        if not isinstance(fetched, list):
+            raise ToolError(f"No se pudieron listar los repositorios de '{owner}' en GitHub.")
+        repo_list = [r for r in fetched if isinstance(r, dict) and (include_private or not r.get("private"))]
+
+    results: list[dict[str, Any]] = []
+    totals = {
+        "stars": 0,
+        "forks": 0,
+        "clones_14d": 0,
+        "clones_uniques_14d": 0,
+        "views_14d": 0,
+        "views_uniques_14d": 0,
+        "release_downloads": 0,
+    }
+
+    for r in repo_list:
+        full_name = str(r.get("full_name", "")).strip()
+        if not full_name or "/" not in full_name:
+            continue
+        stars = int(r.get("stargazers_count", 0) or 0)
+        forks = int(r.get("forks_count", 0) or 0)
+
+        clones = _gh_api_get(f"repos/{full_name}/traffic/clones") or {}
+        views = _gh_api_get(f"repos/{full_name}/traffic/views") or {}
+        releases_raw = _gh_api_get(f"repos/{full_name}/releases?per_page=30") or []
+
+        clones_cnt = int(clones.get("count", 0) or 0) if isinstance(clones, dict) else 0
+        clones_uniq = int(clones.get("uniques", 0) or 0) if isinstance(clones, dict) else 0
+        views_cnt = int(views.get("count", 0) or 0) if isinstance(views, dict) else 0
+        views_uniq = int(views.get("uniques", 0) or 0) if isinstance(views, dict) else 0
+
+        rel_total = 0
+        rel_summary: list[dict[str, Any]] = []
+        if isinstance(releases_raw, list):
+            for rel in releases_raw:
+                if not isinstance(rel, dict):
+                    continue
+                assets = rel.get("assets") or []
+                asset_list = [
+                    {
+                        "name": str(a.get("name", "")),
+                        "downloads": int(a.get("download_count", 0) or 0),
+                    }
+                    for a in assets
+                    if isinstance(a, dict)
+                ]
+                rel_dl = sum(a["downloads"] for a in asset_list)
+                rel_total += rel_dl
+                if rel_dl > 0 or len(rel_summary) < 3:
+                    rel_summary.append(
+                        {
+                            "tag": str(rel.get("tag_name", "")),
+                            "downloads": rel_dl,
+                            "assets": asset_list,
+                        }
+                    )
+
+        totals["stars"] += stars
+        totals["forks"] += forks
+        totals["clones_14d"] += clones_cnt
+        totals["clones_uniques_14d"] += clones_uniq
+        totals["views_14d"] += views_cnt
+        totals["views_uniques_14d"] += views_uniq
+        totals["release_downloads"] += rel_total
+
+        results.append(
+            {
+                "repo": full_name,
+                "stars": stars,
+                "forks": forks,
+                "clones_14d": clones_cnt,
+                "clones_uniques_14d": clones_uniq,
+                "views_14d": views_cnt,
+                "views_uniques_14d": views_uniq,
+                "release_count": len(releases_raw) if isinstance(releases_raw, list) else 0,
+                "release_downloads_total": rel_total,
+                "releases": rel_summary[:6],
+            }
+        )
+
+    return {
+        "ok": True,
+        "owner": owner,
+        "count": len(results),
+        "totals": totals,
+        "repos": results,
+    }
 
 

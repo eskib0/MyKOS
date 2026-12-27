@@ -155,6 +155,7 @@ from .git_tools import (
     _git_status,
     _git_status_changes,
     _git_status_state,
+    _github_repo_stats,
     _normalise_git_commit_message,
     _prepare_git_commit,
     _prepare_git_remote_action,
@@ -502,6 +503,8 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
             return _list_skills(arguments)
         if name == "read_skill":
             return _read_skill(arguments)
+        if name == "github_repo_stats":
+            return _github_repo_stats(arguments)
         if name == "list_project_files":
             return _list_project_files(arguments)
         if name == "read_project_file":

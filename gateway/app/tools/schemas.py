@@ -272,6 +272,31 @@ TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "github_repo_stats",
+            "description": "Consulta estadísticas de solo lectura de los repositorios de GitHub del usuario autenticado en `gh` (estrellas, forks, clones y visitas de los últimos 14 días, y descargas totales por Release). Solo lectura.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "owner": {
+                        "type": "string",
+                        "description": "Usuario u organización de GitHub (opcional; si se omite usa el usuario autenticado en `gh`).",
+                    },
+                    "repo": {
+                        "type": "string",
+                        "description": "Nombre de un repositorio concreto (ej: 'MyKOS' o 'eskib0/MyKOS'). Opcional; si se omite lista todos los repos públicos.",
+                    },
+                    "include_private": {
+                        "type": "boolean",
+                        "description": "Incluir repositorios privados (por defecto false).",
+                    },
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "find_project_paths",
             "description": "Localiza por nombre archivos y carpetas dentro de una raíz autorizada, sin leer su contenido. Úsala cuando Usuario recuerde el nombre pero no la ruta. Solo lectura.",
             "parameters": {
@@ -1412,6 +1437,11 @@ def tool_catalog() -> list[dict[str, str]]:
             "name": "read_skill",
             "description": "Carga el protocolo completo (SKILL.md) de una skill local bajo demanda.",
             "scope": "Solo lectura · carga progresiva de skills",
+        },
+        {
+            "name": "github_repo_stats",
+            "description": "Consulta estrellas, clones, visitas (14d) y descargas de Releases en GitHub vía `gh api`.",
+            "scope": "Solo lectura · GitHub CLI autenticado",
         },
         {
             "name": "search_project_files",
