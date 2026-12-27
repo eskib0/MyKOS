@@ -687,12 +687,81 @@ def _resolve_targets(mentions: list[str], sender: str, members: dict[str, dict[s
     return targets
 
 
+def _remote_tool_protocol_block(
+    effective_model: str,
+    selected_model: dict[str, Any] | None = None,
+) -> str:
+    """Inyecta raíces autorizadas y el protocolo JSON de herramientas para los adaptadores CLI OAuth.
+
+    Nota: los proveedores API HTTP que pasan por execute_openai_json_tool_loop ya inyectan
+    system_prompt_for_model() automáticamente en core/runners.py, por lo que aquí solo se
+    añade para openai_codex_oauth y anthropic_oauth evitando duplicar 34 KB de esquemas.
+    """
+    model_cf = str(effective_model or "").strip().casefold()
+    provider = str((selected_model or {}).get("provider") or "").strip().casefold()
+
+    is_codex_oauth = (
+        provider == "openai_codex_oauth"
+        or model_cf.startswith("openai-codex-oauth/")
+        or model_cf == "gpt-live-1-codex"
+    )
+    is_claude_oauth = (
+        provider == "anthropic_oauth"
+        or model_cf in {"claude-sonnet-oauth", "anthropic-oauth/claude-sonnet"}
+        or model_cf.startswith("anthropic-oauth/")
+    )
+    if not (is_codex_oauth or is_claude_oauth):
+        return ""
+
+    try:
+        from core.claude import claude_tool_protocol_prompt
+        from tools.base import allowed_root_catalog
+    except Exception:
+        return ""
+
+    parts: list[str] = []
+    try:
+        roots = [str(r.get("name", "")).strip() for r in allowed_root_catalog() if str(r.get("name", "")).strip()]
+        if roots:
+            parts.append(
+                f"Raíces autorizadas actuales: {', '.join(roots)}. "
+                "Usa el nombre de raíz y una ruta relativa al invocar las herramientas."
+            )
+    except Exception:
+        pass
+
+    if is_codex_oauth:
+        parts.append(
+            "Este adaptador usa una sesión OAuth independiente de MyKOS. "
+            "Codex no debe usar sus herramientas nativas: las herramientas válidas son únicamente las de MyKOS, "
+            "solicitadas mediante el protocolo JSON controlado por el servidor."
+        )
+    elif is_claude_oauth:
+        parts.append(
+            "Este adaptador de Claude funciona sin API key dentro de MyKOS. "
+            "Las herramientas de MyKOS se solicitan mediante el protocolo JSON controlado por el servidor."
+        )
+
+    protocol_text = claude_tool_protocol_prompt(arguments_as_string=is_codex_oauth)
+    if protocol_text:
+        protocol_text = re.sub(
+            r"^- swarm_(?:post|add_worker|kill):[^\n]*(?:\n  Parámetros:[^\n]*)?\n?",
+            "",
+            protocol_text,
+            flags=re.MULTILINE,
+        )
+        parts.append(protocol_text)
+    return ("\n\n" + "\n\n".join(parts)) if parts else ""
+
+
 def _format_worker_context(
     state: dict[str, Any],
     worker_name: str,
     up_to_seq: int,
     *,
     is_local: bool = False,
+    effective_model: str = "",
+    selected_model: dict[str, Any] | None = None,
 ) -> tuple[str, list[dict[str, str]]]:
     members = state.get("members", {})
     member = members.get(worker_name, {})
@@ -728,6 +797,10 @@ def _format_worker_context(
             mode_tag = "Modelo Local" if is_local else "Modelo Remoto"
             factoria_skill_block = f"\n\n## Skill Activa (Factoría de Software · {mode_tag})\n{skill_body}"
 
+    remote_protocol_block = (
+        "" if is_local else _remote_tool_protocol_block(effective_model, selected_model)
+    )
+
     system_prompt = (
         f"Eres @{worker_name}, un agente especialista trabajando dentro del motor nativo multi-agente MyKOS Swarm.\n"
         f"Tu rol asignado es: {role}.\n"
@@ -743,6 +816,7 @@ def _format_worker_context(
         + "\n".join(roster_lines)
         + factoria_skill_block
         + memory_text
+        + remote_protocol_block
     )
 
     relevant_msgs = [msg for msg in state.get("messages", []) if int(msg.get("seq") or 0) <= up_to_seq][-40:]
@@ -777,7 +851,14 @@ def _worker_turn(worker_name: str, target_seq: int, epoch: int, worker_gen: int)
         permission_mode = str(state.get("permission_mode") or "supervisado")
 
     effective_model, selected_model, is_local = _resolve_model_and_locality(requested_model)
-    system_prompt, worker_messages = _format_worker_context(state, worker_name, target_seq, is_local=is_local)
+    system_prompt, worker_messages = _format_worker_context(
+        state,
+        worker_name,
+        target_seq,
+        is_local=is_local,
+        effective_model=effective_model,
+        selected_model=selected_model,
+    )
     _ = system_prompt
     started = time.monotonic()
     tools_used: list[str] = []

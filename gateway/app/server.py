@@ -2758,26 +2758,63 @@ def run_openai_until_result(
             raise RuntimeError("OpenAI solicitó demasiadas rondas de herramientas.")
         tool_name = str(parsed.get("tool_name", "")).strip()
         raw_arguments = parsed.get("arguments", "{}")
-        if isinstance(raw_arguments, str):
+        arg_parse_error = ""
+        if raw_arguments is None or (isinstance(raw_arguments, str) and not raw_arguments.strip()):
+            tool_arguments: Any = {}
+        elif isinstance(raw_arguments, str):
+            s_args = raw_arguments.strip()
             try:
-                tool_arguments = json.loads(raw_arguments)
-            except json.JSONDecodeError as error:
-                raise RuntimeError("OpenAI devolvió argumentos de herramienta que no son JSON válidos.") from error
+                tool_arguments = json.loads(s_args, strict=False)
+            except json.JSONDecodeError as err:
+                repaired_args = re.sub(r',\s*"\s*"\s*', ', "', s_args)
+                repaired_args = re.sub(r',\s*([}\]])', r'\1', repaired_args)
+                try:
+                    tool_arguments = json.loads(repaired_args, strict=False)
+                except json.JSONDecodeError:
+                    tool_arguments = None
+                    arg_parse_error = str(err)
         else:
             tool_arguments = raw_arguments
+
         allowed_tools = {
             str((schema.get("function") or {}).get("name", ""))
             for schema in TOOL_SCHEMAS
             if isinstance(schema, dict) and isinstance(schema.get("function"), dict)
         }
-        if not tool_name or tool_name not in allowed_tools or not isinstance(tool_arguments, dict):
-            raise RuntimeError(f"OpenAI solicitó una herramienta no permitida: {tool_name or '(vacía)'}.")
-        tool_names.append(tool_name)
         working_messages.append({
             "role": "assistant",
             "model": model,
             "content": json.dumps(parsed, ensure_ascii=False, separators=(",", ":")),
         })
+        if not tool_name or tool_name not in allowed_tools:
+            working_messages.append(
+                tool_message_for_result(
+                    {
+                        "ok": False,
+                        "error": f"Herramienta no permitida o inexistente: {tool_name or '(vacía)'}. Usa únicamente nombres declarados en el protocolo de MyKOS.",
+                    },
+                    supports_vision,
+                    tool_name or "invalid_tool",
+                )
+            )
+            continue
+        if not isinstance(tool_arguments, dict):
+            working_messages.append(
+                tool_message_for_result(
+                    {
+                        "ok": False,
+                        "error": (
+                            f"El campo 'arguments' para «{tool_name}» no es un objeto JSON válido"
+                            + (f" ({arg_parse_error})" if arg_parse_error else "")
+                            + ". Envía un objeto JSON válido serializado (usa '{}' si no requiere parámetros y escapa saltos de línea como \\n)."
+                        ),
+                    },
+                    supports_vision,
+                    tool_name,
+                )
+            )
+            continue
+        tool_names.append(tool_name)
         if tool_name in SENSITIVE_TOOL_NAMES:
             pending_response = _handle_sensitive_tool_in_loop(
                 tool_name=tool_name,

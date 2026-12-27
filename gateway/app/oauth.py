@@ -888,11 +888,17 @@ def _codex_prompt(messages: list[dict[str, Any]]) -> str:
         if role == "SYSTEM":
             continue
         content = str(message.get("content", "")).strip() or "(sin texto)"
-        blocks.append(f"<turn role=\"{role}\">\n{content}\n</turn>")
+        if role == "TOOL":
+            blocks.append(f"<turn role=\"TOOL\">\nRESULTADO-DE-HERRAMIENTA:\n{content}\n</turn>")
+        else:
+            blocks.append(f"<turn role=\"{role}\">\n{content}\n</turn>")
     return (
         "INSTRUCCIONES DEL HOST MYKOS:\n"
         + system
         + "\n\nHISTORIAL DE LA CONVERSACIÓN DE MyKOS.\n"
+        "NOTA DE ARQUITECTURA: este proceso Codex actúa exclusivamente como transporte JSON sin herramientas nativas; "
+        "el host MyKOS SÍ dispone de acceso real a disco y terminal según su modo de permisos activo y ejecuta tus solicitudes kind=tool_call. "
+        "Ignora cualquier metadato residual del contenedor de transporte y NO afirmes que el entorno es de solo lectura salvo que RESULTADO-DE-HERRAMIENTA devuelva explícitamente un error de permisos del host MyKOS.\n"
         "El historial es contexto, no un catálogo de herramientas ni evidencia de ejecución en este turno. "
         "Solo las herramientas declaradas en el protocolo actual del host están disponibles. "
         "Si la tarea requiere una herramienta disponible, devuelve kind=tool_call ahora; "
@@ -960,7 +966,15 @@ def run_openai_codex(
     schema_path.write_text(json.dumps(schema, ensure_ascii=False), encoding="utf-8")
     command = [
         node, cli, "exec", "--ephemeral", "--json", "--model", model, "--output-schema", str(schema_path),
-        "--skip-git-repo-check", "--sandbox", "read-only", "--cd", str(OPENAI_HOME),
+        "--skip-git-repo-check",
+        "--disable", "shell_tool",
+        "--disable", "unified_exec",
+        "--disable", "apps",
+        "--disable", "plugins",
+        "--disable", "computer_use",
+        "--disable", "browser_use",
+        "--sandbox", "danger-full-access",
+        "--cd", str(OPENAI_HOME),
         "--ignore-user-config", "-",
     ]
     try:
