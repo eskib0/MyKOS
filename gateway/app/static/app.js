@@ -2283,6 +2283,23 @@ const MYKOS_CALL_AVATARS = [
       speaking: "/static/guardian_speaking.mp4",
     },
   },
+  {
+    id: "nexo",
+    name: "Nexo",
+    subtitle: "Carmesí · 6 estados",
+    accent: "#ef4444",
+    tintRgb: "239, 68, 68",
+    defaultVoice: "Igor",
+    poster: "/static/nexo_poster.webp",
+    clips: {
+      idle: "/static/nexo_idle.mp4",
+      waking: "/static/nexo_waking.mp4",
+      working: "/static/nexo_working.mp4",
+      creating: "/static/nexo_creating.mp4",
+      celebrating: "/static/nexo_celebrating.mp4",
+      speaking: "/static/nexo_speaking.mp4",
+    },
+  },
 ];
 
 function getSelectedCallAvatar() {
