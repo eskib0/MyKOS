@@ -242,6 +242,36 @@ TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "list_skills",
+            "description": "Lista las skills locales disponibles en ~/.mykos/skills/ (nombre y descripción corta). Solo lectura.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_skill",
+            "description": "Carga las instrucciones completas (SKILL.md) de una skill local bajo demanda antes de ejecutar una tarea cubierta por esa skill. Solo lectura.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Nombre exacto de la skill (ej: 'cortex-higiene' o 'video-news').",
+                    },
+                },
+                "required": ["name"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "find_project_paths",
             "description": "Localiza por nombre archivos y carpetas dentro de una raíz autorizada, sin leer su contenido. Úsala cuando Usuario recuerde el nombre pero no la ruta. Solo lectura.",
             "parameters": {
@@ -1372,6 +1402,16 @@ def tool_catalog() -> list[dict[str, str]]:
             "name": "save_cortex_note",
             "description": "Guarda o actualiza una nota en Cortex y sincroniza el grafo.",
             "scope": "Memoria local · guardado directo en bóveda",
+        },
+        {
+            "name": "list_skills",
+            "description": "Lista las skills locales disponibles bajo demanda en ~/.mykos/skills/.",
+            "scope": "Solo lectura · descubrimiento dinámico de skills",
+        },
+        {
+            "name": "read_skill",
+            "description": "Carga el protocolo completo (SKILL.md) de una skill local bajo demanda.",
+            "scope": "Solo lectura · carga progresiva de skills",
         },
         {
             "name": "search_project_files",

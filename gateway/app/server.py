@@ -783,6 +783,14 @@ def load_core_memory() -> str:
     if loaded_cortex_paths or all_notes or cortex_root.is_dir():
         sections.append(_format_cortex_index(cortex_root, all_notes, loaded_cortex_paths))
 
+    try:
+        from tools.skills_tools import format_skills_index
+        skills_index = format_skills_index()
+        if skills_index:
+            sections.append(skills_index)
+    except Exception:
+        pass
+
     for filename, header in _CORE_MEMORY_FILES:
         path = MEMORY_CORE_DIR / filename
         try:

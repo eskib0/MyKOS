@@ -183,6 +183,12 @@ from .cortex_tools import (
     _read_cortex_note,
     _save_cortex_note,
 )
+from .skills_tools import (
+    _list_skills,
+    _read_skill,
+    discover_skills,
+    format_skills_index,
+)
 from .swarm_tools import (
     _swarm_status,
     _swarm_add_worker,
@@ -492,6 +498,10 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
             return _read_cortex_note(arguments)
         if name == "save_cortex_note":
             return _save_cortex_note(arguments)
+        if name == "list_skills":
+            return _list_skills(arguments)
+        if name == "read_skill":
+            return _read_skill(arguments)
         if name == "list_project_files":
             return _list_project_files(arguments)
         if name == "read_project_file":
