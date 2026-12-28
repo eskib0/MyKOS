@@ -1494,13 +1494,13 @@ class ControlPlane {
         }
         return message;
       },
-      remoteModel: async (model, messages, conversationId, generation, signal, permissionMode = "supervisado") => {
+      remoteModel: async (model, messages, conversationId, generation, signal, permissionMode = "supervisado", supportsVision = false) => {
         const isVoice = meta?.operation === "voice-turn" || Boolean(meta?.call_id);
         const result = await post("remote-model", {
           model,
           messages,
           conversation_id: conversationId,
-          supports_vision: false,
+          supports_vision: Boolean(supportsVision),
           generation: isObject(generation) ? generation : {},
           activity_id: isVoice ? `voice_${String(meta.call_id || "")}` : String(meta?.activity_id || ""),
           permission_mode: permissionMode,
@@ -2512,6 +2512,7 @@ export default {
       const stripped = raw.startsWith("openai-realtime/") ? raw.slice("openai-realtime/".length) : raw;
       return stripped === "gpt-live-1-codex" ? "openai-codex-oauth/gpt-5.6-luna" : stripped;
     };
+    const voiceVisionByCall = new Map();
     const voiceEngine = acquireVoiceEngine(`${cfg.projectDir}|${cfg.gatewayPort}`, {
       registry: callRegistry,
       store: storeRuntime?.store,
@@ -2521,7 +2522,11 @@ export default {
         let prompt = "Eres MyKOS en una llamada de voz. Responde en español de España, de forma clara y breve. No ejecutes acciones sensibles por voz sin la aprobación explícita de Usuario.";
         if (controlPlane && call && call.model) {
           try {
-            const catalog = await controlPlane.workerClient({ operation: "voice-turn" }).catalog(realVoiceModel(call.model));
+            const voiceModel = realVoiceModel(call.model);
+            const catalog = await controlPlane.workerClient({ operation: "voice-turn" }).catalog(voiceModel);
+            if (call.callId) {
+              voiceVisionByCall.set(call.callId, { model: voiceModel, supportsVision: Boolean(catalog.supports_vision) });
+            }
             if (catalog.system_prompt) {
                 prompt = stripTimeLine(catalog.system_prompt) + "\n\nIMPORTANTE: Estás en una llamada de voz bidireccional en tiempo real con Usuario. Responde de forma natural, concisa y sin usar formato Markdown complejo que no se pueda locutar bien.";
             }
@@ -2559,8 +2564,20 @@ export default {
         const isVoiceRemote = isRemoteModelName(voiceModel)
           || voiceModel === 'gpt-live-1-codex';
 
+        const cachedVision = call?.callId ? voiceVisionByCall.get(call.callId) : null;
+        let supportsVision = false;
+        if (cachedVision && cachedVision.model === voiceModel) {
+          supportsVision = cachedVision.supportsVision;
+        } else {
+          try {
+            const catalog = await worker.catalog(voiceModel);
+            supportsVision = Boolean(catalog.supports_vision);
+            if (call?.callId) voiceVisionByCall.set(call.callId, { model: voiceModel, supportsVision });
+          } catch {}
+        }
+
         if (isVoiceRemote) {
-          return worker.remoteModel(voiceModel, messages, call.sessionId, generation, signal, mode);
+          return worker.remoteModel(voiceModel, messages, call.sessionId, generation, signal, mode, supportsVision);
         }
 
         // Modelo local: bucle de chat nativo. Voz y texto comparten el mismo motor.
@@ -2572,9 +2589,11 @@ export default {
             model: voiceModel,
             messages,
             conversation_id: call.sessionId,
+            supports_vision: supportsVision,
             generation,
-            activity_id: "voice_",
+            activity_id: `voice_${call.callId}`,
             permission_mode: mode,
+            signal,
           },
           {
             model: controlPlane.model,
@@ -3049,7 +3068,7 @@ export default {
             const remoteStartedAt = Date.now();
             try {
               if (isRemote) {
-                result = await worker.remoteModel(model, preparedMessages, requestedConvId, generation, chatAbort.signal, String(chatPayload.permission_mode || "supervisado"));
+                result = await worker.remoteModel(model, preparedMessages, requestedConvId, generation, chatAbort.signal, String(chatPayload.permission_mode || "supervisado"), Boolean(catalog.supports_vision));
               } else {
                 if (!controlPlane.chatLoopEnabled) {
                   sendJson(res, 409, { error: "El bucle de chat del Gateway está apagado (chatLoop.enabled)." });
@@ -3877,7 +3896,7 @@ export default {
               messages.push(toolMsg);
               const approvalContStartedAt = Date.now();
               const continuation = isRemoteModelName(model)
-                ? await worker.remoteModel(model, messages, conversationId, isObject(record.generation) ? record.generation : {}, null, effectiveConvMode)
+                ? await worker.remoteModel(model, messages, conversationId, isObject(record.generation) ? record.generation : {}, null, effectiveConvMode, Boolean(record.supports_vision))
                 : await runChatLoop(
                     {
                       model,
