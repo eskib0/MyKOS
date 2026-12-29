@@ -32,6 +32,7 @@ SENSITIVE_TOOL_NAMES = {
     "rea_call_tool",
     "panel_terminal",
     "panel_browser",
+    "capture_screen",
 }
 
 TOOL_SCHEMAS = [
@@ -645,13 +646,13 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "read_pdf",
-            "description": "Extrae texto de un PDF dentro de una raíz autorizada. Solo lectura, con límites de tamaño y páginas; no modifica el archivo.",
+            "description": "Extrae texto de un PDF dentro de una raíz autorizada, aplica OCR automático a páginas escaneadas y opcionalmente renderiza una página como imagen (render_page) para ver diapositivas, diagramas o facturas con visión directa. Solo lectura.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "root": {
                         "type": "string",
-                        "description": "Nombre de la raíz autorizada, por ejemplo mykos, mykos o linux.",
+                        "description": "Nombre de la raíz autorizada, por ejemplo workspace o mykos.",
                     },
                     "path": {
                         "type": "string",
@@ -665,6 +666,18 @@ TOOL_SCHEMAS = [
                         "type": "integer",
                         "description": "Máximo de páginas a extraer, entre 1 y 100.",
                     },
+                    "render_page": {
+                        "type": "integer",
+                        "description": "Página concreta (1..N) para renderizar como imagen y adjuntarla al modelo con Visión Turbo.",
+                    },
+                    "ocr_scanned": {
+                        "type": "boolean",
+                        "description": "Si es true (por defecto), ejecuta OCR local sobre páginas escaneadas sin texto.",
+                    },
+                    "max_vision_px": {
+                        "type": "integer",
+                        "description": "Lado máximo en píxeles de la imagen enviada a visión (384..2048, por defecto 1024).",
+                    },
                 },
                 "required": ["path"],
                 "additionalProperties": False,
@@ -675,13 +688,13 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "read_image",
-            "description": "Lee una imagen dentro de una raíz autorizada. Devuelve metadatos y OCR opcional; si el modelo admite visión, el servidor le adjunta la imagen directamente. Solo lectura.",
+            "description": "Lee una imagen dentro de una raíz autorizada con Visión Turbo (reescalado inteligente para ingesta rápida) y OCR local ONNX/Tesseract. Si el modelo admite visión, adjunta la imagen directamente. Solo lectura.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "root": {
                         "type": "string",
-                        "description": "Nombre de la raíz autorizada, por ejemplo mykos, mykos o linux.",
+                        "description": "Nombre de la raíz autorizada, por ejemplo workspace o mykos.",
                     },
                     "path": {
                         "type": "string",
@@ -689,11 +702,15 @@ TOOL_SCHEMAS = [
                     },
                     "ocr": {
                         "type": "boolean",
-                        "description": "Si es true, intenta extraer texto visible con Tesseract.",
+                        "description": "Si es true, extrae texto visible con OCR local (RapidOCR ONNX / Tesseract).",
                     },
                     "max_ocr_chars": {
                         "type": "integer",
                         "description": "Máximo de caracteres OCR que se devuelven, entre 500 y 30.000.",
+                    },
+                    "max_vision_px": {
+                        "type": "integer",
+                        "description": "Lado máximo en píxeles para Visión Turbo (384..2048, por defecto 1024; usa 768 para máxima velocidad o 1536 para letra diminuta).",
                     },
                 },
                 "required": ["path"],
@@ -705,20 +722,83 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "read_document",
-            "description": "Extrae texto de documentos DOCX o XLSX dentro de una raíz autorizada. Solo lectura, con límites de tamaño y contenido.",
+            "description": "Extrae texto estructurado de documentos DOCX, XLSX, presentaciones PPTX (diapositivas y notas), libros EPUB y documentos LibreOffice (ODT, ODS, ODP) dentro de una raíz autorizada. Solo lectura.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "root": {
                         "type": "string",
-                        "description": "Nombre de la raíz autorizada, por ejemplo mykos, mykos o linux.",
+                        "description": "Nombre de la raíz autorizada, por ejemplo workspace o mykos.",
                     },
                     "path": {
                         "type": "string",
-                        "description": "Ruta relativa del documento dentro de la raíz.",
+                        "description": "Ruta relativa del documento (.docx, .xlsx, .pptx, .epub, .odt, .ods, .odp) dentro de la raíz.",
                     },
                 },
                 "required": ["path"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "inspect_sqlite",
+            "description": "Inspecciona bases de datos SQLite (.db, .sqlite, .sqlite3) dentro de una raíz autorizada en estricto solo lectura: lista tablas, columnas y recuentos, muestra filas de ejemplo o ejecuta consultas SELECT/WITH.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "root": {
+                        "type": "string",
+                        "description": "Nombre de la raíz autorizada, por ejemplo workspace o mykos.",
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Ruta relativa del archivo .db, .sqlite o .sqlite3.",
+                    },
+                    "table": {
+                        "type": "string",
+                        "description": "Tabla o vista opcional para previsualizar sus primeras filas.",
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Consulta SQL opcional estrictamente de lectura (SELECT o WITH).",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Máximo de filas a devolver, entre 1 y 200 (por defecto 20).",
+                    },
+                },
+                "required": ["path"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "capture_screen",
+            "description": "Captura la pantalla actual del escritorio de Usuario con Visión Turbo y OCR local para ver lo que tiene abierto en el monitor. Requiere aprobación de Usuario.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "delay_seconds": {
+                        "type": "number",
+                        "description": "Segundos de espera opcionales antes de capturar (0..10).",
+                    },
+                    "ocr": {
+                        "type": "boolean",
+                        "description": "Si es true (por defecto), extrae también el texto visible en pantalla con OCR local.",
+                    },
+                    "max_vision_px": {
+                        "type": "integer",
+                        "description": "Lado máximo en píxeles para Visión Turbo (384..2048, por defecto 1024).",
+                    },
+                    "save_path": {
+                        "type": "string",
+                        "description": "Ruta relativa opcional dentro de workspace para guardar la captura (.png o .jpg).",
+                    },
+                },
                 "additionalProperties": False,
             },
         },
@@ -1590,18 +1670,28 @@ def tool_catalog() -> list[dict[str, str]]:
         },
         {
             "name": "read_pdf",
-            "description": "Extrae texto de documentos PDF.",
+            "description": "Extrae texto, OCR de escaneos y visión directa de páginas PDF.",
             "scope": "Solo lectura · máximo 30 MB y 100 páginas",
         },
         {
             "name": "read_image",
-            "description": "Lee metadatos, OCR y visión directa de imágenes.",
-            "scope": "Solo lectura · Pillow/Tesseract · máximo 12 MB",
+            "description": "Lee metadatos, OCR local ONNX/Tesseract y Visión Turbo de imágenes.",
+            "scope": "Solo lectura · Visión Turbo + RapidOCR · máximo 12 MB",
         },
         {
             "name": "read_document",
-            "description": "Extrae texto de documentos DOCX y XLSX.",
-            "scope": "Solo lectura · máximo 30 MB",
+            "description": "Extrae texto de DOCX, XLSX, PPTX, EPUB y LibreOffice (ODT/ODS/ODP).",
+            "scope": "Solo lectura · anti-ZipBomb · máximo 30 MB",
+        },
+        {
+            "name": "inspect_sqlite",
+            "description": "Inspecciona esquemas y ejecuta SELECT en bases de datos SQLite.",
+            "scope": "Solo lectura estricta (mode=ro + authorizer) · máximo 200 MB",
+        },
+        {
+            "name": "capture_screen",
+            "description": "Captura la pantalla del escritorio con Visión Turbo y OCR.",
+            "scope": "Pantalla local · requiere aprobación",
         },
         {
             "name": "list_ollama_models",

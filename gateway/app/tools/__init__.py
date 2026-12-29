@@ -119,7 +119,10 @@ from .base import (
     encode_tool_result,
 )
 from .documents import (
+    _execute_capture_screen,
     _image_mime_type,
+    _inspect_sqlite,
+    _prepare_capture_screen,
     _read_document,
     _read_image,
     _read_pdf,
@@ -449,6 +452,8 @@ def prepare_approval_action(name: str, arguments: dict[str, Any] | None) -> dict
             res = {"ok": True, "action": _prepare_panel_terminal(arguments)}
         elif name == "panel_browser":
             res = {"ok": True, "action": _prepare_panel_browser(arguments)}
+        elif name == "capture_screen":
+            res = {"ok": True, "action": _prepare_capture_screen(arguments)}
         else:
             return {"ok": False, "error": f"No existe una acción aprobable llamada: {name}"}
 
@@ -525,6 +530,8 @@ def execute_approved_action(action: dict[str, Any]) -> dict[str, Any]:
                 return panel_browser_tool_execute(action)
             except BrowserError as err:
                 return {"ok": False, "action": "panel_browser", "error": str(err)}
+        if kind == "capture_screen":
+            return _execute_capture_screen(action)
         return {"ok": False, "error": f"Tipo de acción desconocido: {kind}"}
     except ToolError as error:
         return {"ok": False, "error": str(error)}
@@ -561,6 +568,8 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
             return _read_image(arguments)
         if name == "read_document":
             return _read_document(arguments)
+        if name == "inspect_sqlite":
+            return _inspect_sqlite(arguments)
         if name == "list_ollama_models":
             return _list_ollama_models()
         if name == "search_memory":

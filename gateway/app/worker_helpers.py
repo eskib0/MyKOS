@@ -361,8 +361,10 @@ def _library_file_kind(path: str) -> str:
         return "image"
     if suffix == ".pdf":
         return "pdf"
-    if suffix in {".docx", ".xlsx"}:
+    if suffix in {".docx", ".xlsx", ".pptx", ".epub", ".odt", ".ods", ".odp"}:
         return "document"
+    if suffix in {".db", ".sqlite", ".sqlite3"}:
+        return "sqlite"
     if suffix in LIBRARY_TEXT_EXTENSIONS:
         return "text"
     return "other"
@@ -382,7 +384,7 @@ def library_list(root: str, path: str) -> dict[str, Any]:
         item = dict(item)
         if item.get("type") == "file":
             item["kind"] = _library_file_kind(str(item.get("path", "")))
-            item["previewable"] = item["kind"] in {"text", "pdf", "image", "document"}
+            item["previewable"] = item["kind"] in {"text", "pdf", "image", "document", "sqlite"}
         else:
             item["kind"] = "directory"
             item["previewable"] = False
@@ -425,6 +427,8 @@ def library_preview(root: str, path: str) -> dict[str, Any]:
         )
     elif kind == "document":
         result = execute_tool("read_document", {"root": root or "mykos", "path": clean_path})
+    elif kind == "sqlite":
+        result = execute_tool("inspect_sqlite", {"root": root or "mykos", "path": clean_path})
     else:
         raise ApiError("Este tipo de archivo no tiene vista previa segura.")
     if not result.get("ok"):

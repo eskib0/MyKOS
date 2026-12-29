@@ -60,6 +60,11 @@ export function permissionDescriptor(toolName, action) {
     resource = "panel_browser";
     match = { kind };
     summary = String(safe.summary || `Navegador del panel · ${op}`).slice(0, 200);
+  } else if (kind === "capture_screen") {
+    category = "screen";
+    resource = "desktop_screen";
+    match = { kind };
+    summary = String(safe.summary || "Capturar pantalla del escritorio").slice(0, 200);
   } else if (["start_service", "stop_service"].includes(kind)) {
     category = "service";
     resource = String(safe.service || "").trim();
@@ -143,7 +148,7 @@ export function allowedModes(descriptor) {
     return ["once"];
   }
 
-  if (operation === "panel_browser") {
+  if (operation === "panel_browser" || operation === "capture_screen") {
     return ["once", "permanent"];
   }
 

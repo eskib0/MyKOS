@@ -273,7 +273,7 @@ def analyze_action_risk(action: dict[str, Any]) -> tuple[str, str]:
     """
     kind = str(action.get("kind", "")).strip()
 
-    if kind == "panel_browser":
+    if kind in {"panel_browser", "capture_screen"}:
         return "normal", ""
 
     if kind in {"run_powershell", "panel_terminal"}:
