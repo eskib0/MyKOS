@@ -1294,7 +1294,8 @@ def panel_browser_tool_execute(action: dict[str, Any]) -> dict[str, Any]:
             **_telemetry(),
         }
     if op == "fill":
-        res = _PANEL_BROWSER.panel_fill(str(action.get("selector") or ""), str(action.get("value") or ""), w, h)
+        raw_val = str(action.get("value") or "")
+        res = _PANEL_BROWSER.panel_fill(str(action.get("selector") or ""), raw_val, w, h)
         return {
             "ok": True,
             "action": "panel_browser",
@@ -1302,7 +1303,7 @@ def panel_browser_tool_execute(action: dict[str, Any]) -> dict[str, Any]:
             "url": res["url"],
             "title": res["title"],
             "selector": res["filled_selector"],
-            "value": res["value"],
+            "value_length": len(str(res.get("value") or "")),
             **_telemetry(),
         }
     if op == "type":

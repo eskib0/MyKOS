@@ -8,6 +8,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import gateway_store
 
@@ -45,6 +46,29 @@ def _save(state: dict[str, Any]) -> None:
         indent=2,
         source="permissions",
     )
+
+
+def _browser_origin(url: str) -> str:
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").rstrip(".").lower()
+    if scheme not in {"http", "https"} or not host:
+        return ""
+    try:
+        port = parsed.port
+    except ValueError:
+        return ""
+    default_port = 443 if scheme == "https" else 80
+    host_out = f"[{host}]" if ":" in host else host
+    if port and port != default_port:
+        return f"{scheme}://{host_out}:{port}"
+    return f"{scheme}://{host_out}"
+
+
+_PANEL_BROWSER_PERMANENT_OPS = {"open", "inspect", "screenshot", "scroll", "back", "reload", "close"}
 
 
 def _key(value: dict[str, Any]) -> str:
@@ -85,9 +109,29 @@ def permission_descriptor(tool_name: str, action: dict[str, Any]) -> dict[str, A
         summary = f"Terminal del panel ({timeout}s) · {command[:180]}"
     elif kind == "panel_browser":
         category = "browser"
-        op = str(action.get("operation", "")).strip()
-        resource = "panel_browser"
+        op = str(action.get("operation", "")).strip().lower()
+        resource = f"panel_browser:{op}" if op else "panel_browser"
+        match.update({"browser_op": op})
+        if op == "open":
+            origin = _browser_origin(str(action.get("url", "")))
+            match["origin"] = origin
+            if origin:
+                resource = f"panel_browser:open:{origin}"
+        elif op in {"click", "fill"}:
+            selector = str(action.get("selector", "")).strip()
+            if selector:
+                match["selector"] = selector
+            elif action.get("x") is not None and action.get("y") is not None:
+                x_val, y_val = float(action.get("x", 0)), float(action.get("y", 0))
+                match["x"] = int(x_val) if x_val.is_integer() else x_val
+                match["y"] = int(y_val) if y_val.is_integer() else y_val
+        elif op == "key":
+            match["key"] = str(action.get("key", "")).strip()
         summary = str(action.get("summary") or f"Navegador del panel · {op}")[:200]
+    elif kind == "capture_screen":
+        category = "screen"
+        resource = "desktop_screen"
+        summary = str(action.get("summary") or "Capturar pantalla del escritorio")[:200]
     elif kind in {"start_service", "stop_service"}:
         category = "service"
         resource = str(action.get("service", "")).strip()
@@ -167,6 +211,13 @@ def allowed_modes(descriptor: dict[str, Any]) -> list[str]:
             return ["once", "permanent"]
         return ["once"]
     if operation == "panel_browser":
+        browser_op = str(match.get("browser_op", "")).strip().lower()
+        if browser_op == "open":
+            return ["once", "permanent"] if bool(match.get("origin")) else ["once"]
+        if browser_op in _PANEL_BROWSER_PERMANENT_OPS:
+            return ["once", "permanent"]
+        return ["once"]
+    if operation == "capture_screen":
         return ["once", "permanent"]
     if operation in {
         "delete_memory",

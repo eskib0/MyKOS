@@ -356,7 +356,7 @@ def _prepare_panel_browser(arguments: dict[str, Any]) -> dict[str, Any]:
             raise ToolError("El valor supera el límite de 4000 caracteres.")
         action["selector"] = selector
         action["value"] = val
-        detail = f"fill {selector[:80]} = {val[:60]}"
+        detail = f"fill {selector[:80]} ([valor oculto, {len(val)} caracteres])"
     elif op == "type":
         txt = str(arguments.get("text") or "")
         if not txt:
@@ -364,7 +364,7 @@ def _prepare_panel_browser(arguments: dict[str, Any]) -> dict[str, Any]:
         if len(txt) > 4000:
             raise ToolError("El texto supera el límite de 4000 caracteres.")
         action["text"] = txt
-        detail = f"type {txt[:80]}"
+        detail = f"type ([texto oculto, {len(txt)} caracteres])"
     elif op == "key":
         key = str(arguments.get("key") or "Enter").strip() or "Enter"
         action["key"] = key[:40]

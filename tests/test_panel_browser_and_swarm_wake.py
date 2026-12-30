@@ -103,26 +103,141 @@ class PanelBrowserAndSwarmWakeTests(unittest.TestCase):
         self.assertEqual(ok_local["action"]["risk_level"], "normal")
 
     def test_permissions_parity_python_and_node(self) -> None:
-        prep = prepare_approval_action("panel_browser", {"operation": "open", "url": "http://127.0.0.1:8101/"})
-        self.assertTrue(prep["ok"])
-        action = prep["action"]
-        py_desc = permissions.permission_descriptor("panel_browser", action)
-        self.assertEqual(py_desc["category"], "browser")
-        self.assertEqual(py_desc["resource"], "panel_browser")
-        self.assertEqual(permissions.allowed_modes(py_desc), ["once", "permanent"])
+        cases = [
+            ({"operation": "open", "url": "http://127.0.0.1:8101/"}, "panel_browser:open:http://127.0.0.1:8101", ["once", "permanent"]),
+            ({"operation": "open", "url": "http://127.0.0.1:8101/facturas?x=1"}, "panel_browser:open:http://127.0.0.1:8101", ["once", "permanent"]),
+            ({"operation": "open", "url": "http://127.0.0.1:8200/"}, "panel_browser:open:http://127.0.0.1:8200", ["once", "permanent"]),
+            ({"operation": "open", "url": "http://127.0.0.1:80/"}, "panel_browser:open:http://127.0.0.1", ["once", "permanent"]),
+            ({"operation": "inspect"}, "panel_browser:inspect", ["once", "permanent"]),
+            ({"operation": "screenshot"}, "panel_browser:screenshot", ["once", "permanent"]),
+            ({"operation": "scroll", "delta_y": 300}, "panel_browser:scroll", ["once", "permanent"]),
+            ({"operation": "back"}, "panel_browser:back", ["once", "permanent"]),
+            ({"operation": "reload"}, "panel_browser:reload", ["once", "permanent"]),
+            ({"operation": "close"}, "panel_browser:close", ["once", "permanent"]),
+            ({"operation": "click", "selector": "#del"}, "panel_browser:click", ["once"]),
+            ({"operation": "click", "x": 120, "y": 240}, "panel_browser:click", ["once"]),
+            ({"operation": "click", "x": 120.5, "y": 240.25}, "panel_browser:click", ["once"]),
+            ({"operation": "fill", "selector": "#pwd", "value": "SuperSecreta123!"}, "panel_browser:fill", ["once"]),
+            ({"operation": "type", "text": "TokenPrivado999"}, "panel_browser:type", ["once"]),
+            ({"operation": "key", "key": "Enter"}, "panel_browser:key", ["once"]),
+        ]
+
+        prepared_actions = []
+        py_results = []
+        for raw_args, expected_resource, expected_modes in cases:
+            prep = prepare_approval_action("panel_browser", raw_args)
+            self.assertTrue(prep["ok"], f"Falló prepare para {raw_args}: {prep}")
+            action = prep["action"]
+            prepared_actions.append(action)
+            py_desc = permissions.permission_descriptor("panel_browser", action)
+            self.assertEqual(py_desc["category"], "browser")
+            self.assertEqual(py_desc["resource"], expected_resource)
+            self.assertEqual(permissions.allowed_modes(py_desc), expected_modes)
+            py_results.append(py_desc)
+
+        # Mismo origen en distintas rutas comparte scope_key; distinto puerto u operación NO lo comparte
+        self.assertEqual(py_results[0]["scope_key"], py_results[1]["scope_key"])
+        self.assertNotEqual(py_results[0]["scope_key"], py_results[2]["scope_key"])
+        self.assertNotEqual(py_results[0]["scope_key"], py_results[4]["scope_key"])  # open != inspect
+        self.assertNotEqual(py_results[4]["scope_key"], py_results[10]["scope_key"])  # inspect != click
+
+        # Los resúmenes de fill y type no deben filtrar el valor/texto en claro
+        fill_action = prepared_actions[13]
+        type_action = prepared_actions[14]
+        self.assertNotIn("SuperSecreta123!", fill_action["summary"])
+        self.assertIn("16 caracteres", fill_action["summary"])
+        self.assertNotIn("TokenPrivado999", type_action["summary"])
+        self.assertIn("15 caracteres", type_action["summary"])
 
         perm_js = APP_DIR / "gateway-plugin" / "mykos-ui" / "permissions.js"
         node_script = (
-            f"import {{ permissionDescriptor, allowedModes }} from {json.dumps(perm_js.as_uri())};"
-            f"const d = permissionDescriptor('panel_browser', {json.dumps(action)});"
-            "console.log(JSON.stringify({ category: d.category, resource: d.resource, modes: allowedModes(d), scope_key: d.scope_key }));"
+            f"import {{ permissionDescriptor, allowedModes, PermissionAuthority }} from {json.dumps(perm_js.as_uri())};"
+            f"const actions = {json.dumps(prepared_actions)};"
+            "const out = actions.map((a) => {"
+            "  const d = permissionDescriptor('panel_browser', a);"
+            "  return { category: d.category, resource: d.resource, modes: allowedModes(d), scope_key: d.scope_key };"
+            "});"
+            "const mem = { approvals: { data: { approvals: [] } }, permissions: { data: { grants: [], audit: [] } } };"
+            "const store = { get: (k) => mem[k], put: (k, v) => { mem[k] = { data: v }; } };"
+            "const auth = new PermissionAuthority(store, null);"
+            "const created = auth.createApproval({ conversation_id: 'c1', tool_name: 'panel_browser', action: actions[13] });"
+            "console.log(JSON.stringify({ out, publicApproval: created.approval }));"
         )
         completed = subprocess.run(["node", "--input-type=module", "-e", node_script], capture_output=True, text=True, check=True)
-        js_desc = json.loads(completed.stdout.strip())
-        self.assertEqual(js_desc["category"], py_desc["category"])
-        self.assertEqual(js_desc["resource"], py_desc["resource"])
-        self.assertEqual(js_desc["modes"], ["once", "permanent"])
-        self.assertEqual(js_desc["scope_key"], py_desc["scope_key"])
+        payload = json.loads(completed.stdout.strip())
+        js_list = payload["out"]
+        for idx, py_desc in enumerate(py_results):
+            js_desc = js_list[idx]
+            self.assertEqual(js_desc["category"], py_desc["category"], f"idx={idx}")
+            self.assertEqual(js_desc["resource"], py_desc["resource"], f"idx={idx}")
+            self.assertEqual(js_desc["modes"], permissions.allowed_modes(py_desc), f"idx={idx}")
+            self.assertEqual(js_desc["scope_key"], py_desc["scope_key"], f"idx={idx}")
+
+        # publicApproval de Node tampoco debe exponer action.value en claro al frontend
+        pub = payload["publicApproval"]
+        self.assertNotIn("value", pub)
+        self.assertEqual(pub.get("value_length"), len("SuperSecreta123!"))
+        self.assertNotIn("SuperSecreta123!", json.dumps(pub))
+
+    def test_permanent_grant_isolation_blocks_mutations_and_other_origins(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            perm_path = Path(tmp) / "permissions.json"
+
+            def _fake_load(name, legacy_file=None, default=None):
+                if perm_path.is_file():
+                    return json.loads(perm_path.read_text(encoding="utf-8"))
+                return json.loads(json.dumps(default)) if default is not None else {}
+
+            def _fake_save(name, data, legacy_file=None, indent=2, source=""):
+                perm_path.write_text(json.dumps(data, ensure_ascii=False, indent=indent), encoding="utf-8")
+
+            with patch.object(permissions.gateway_store, "load_document", side_effect=_fake_load), patch.object(
+                permissions.gateway_store, "save_document", side_effect=_fake_save
+            ):
+                insp_action = prepare_approval_action("panel_browser", {"operation": "inspect"})["action"]
+                insp_desc = permissions.permission_descriptor("panel_browser", insp_action)
+                grant = permissions.grant_permission(insp_desc, "permanent", "sess-1")
+                self.assertIsNotNone(grant)
+                self.assertIsNotNone(permissions.find_grant(insp_desc, "sess-1"))
+
+                # Un permanente en inspect NO autoriza open ni click ni fill
+                open_8101 = permissions.permission_descriptor(
+                    "panel_browser",
+                    prepare_approval_action("panel_browser", {"operation": "open", "url": "http://127.0.0.1:8101/"})["action"],
+                )
+                open_8200 = permissions.permission_descriptor(
+                    "panel_browser",
+                    prepare_approval_action("panel_browser", {"operation": "open", "url": "http://127.0.0.1:8200/"})["action"],
+                )
+                click_desc = permissions.permission_descriptor(
+                    "panel_browser",
+                    prepare_approval_action("panel_browser", {"operation": "click", "selector": "#del"})["action"],
+                )
+                self.assertIsNone(permissions.find_grant(open_8101, "sess-1"))
+                self.assertIsNone(permissions.find_grant(click_desc, "sess-1"))
+
+                # Conceder permanente a open en :8101 cubre otras rutas de :8101, pero NO :8200 ni click
+                permissions.grant_permission(open_8101, "permanent", "sess-1")
+                open_8101_sub = permissions.permission_descriptor(
+                    "panel_browser",
+                    prepare_approval_action("panel_browser", {"operation": "open", "url": "http://127.0.0.1:8101/otra"})["action"],
+                )
+                self.assertIsNotNone(permissions.find_grant(open_8101_sub, "sess-1"))
+                self.assertIsNone(permissions.find_grant(open_8200, "sess-1"))
+                self.assertIsNone(permissions.find_grant(click_desc, "sess-1"))
+
+                # Y las mutaciones rechazan explícitamente grant_permission("permanent")
+                for mut_args in (
+                    {"operation": "click", "selector": "#del"},
+                    {"operation": "fill", "selector": "#c", "value": "x"},
+                    {"operation": "type", "text": "hola"},
+                    {"operation": "key", "key": "Enter"},
+                ):
+                    mut_desc = permissions.permission_descriptor(
+                        "panel_browser", prepare_approval_action("panel_browser", mut_args)["action"]
+                    )
+                    with self.assertRaises(ValueError):
+                        permissions.grant_permission(mut_desc, "permanent", "sess-1")
 
     def test_live_panel_browser_e2e_local_app(self) -> None:
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _QuietHandler)

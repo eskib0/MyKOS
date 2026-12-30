@@ -24,6 +24,34 @@ function scopeKey(value) {
     .digest("hex");
 }
 
+function browserOrigin(rawUrl) {
+  const raw = String(rawUrl || "").trim();
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw);
+    const scheme = parsed.protocol.replace(/:$/, "").toLowerCase();
+    if (scheme !== "http" && scheme !== "https") return "";
+    const host = parsed.hostname.replace(/\.$/, "").toLowerCase();
+    if (!host) return "";
+    const port = parsed.port ? Number(parsed.port) : 0;
+    const defaultPort = scheme === "https" ? 443 : 80;
+    if (port && port !== defaultPort) return `${scheme}://${host}:${port}`;
+    return `${scheme}://${host}`;
+  } catch {
+    return "";
+  }
+}
+
+const PANEL_BROWSER_PERMANENT_OPS = new Set([
+  "open",
+  "inspect",
+  "screenshot",
+  "scroll",
+  "back",
+  "reload",
+  "close",
+]);
+
 export function permissionDescriptor(toolName, action) {
   const safe = isObject(action) ? action : {};
   const kind = String(safe.kind || toolName || "").trim();
@@ -56,9 +84,24 @@ export function permissionDescriptor(toolName, action) {
     summary = `Terminal del panel (${timeout}s) · ${command.slice(0, 180)}`;
   } else if (kind === "panel_browser") {
     category = "browser";
-    const op = String(safe.operation || "").trim();
-    resource = "panel_browser";
-    match = { kind };
+    const op = String(safe.operation || "").trim().toLowerCase();
+    resource = op ? `panel_browser:${op}` : "panel_browser";
+    match = { kind, browser_op: op };
+    if (op === "open") {
+      const origin = browserOrigin(safe.url);
+      match.origin = origin;
+      if (origin) resource = `panel_browser:open:${origin}`;
+    } else if (op === "click" || op === "fill") {
+      const selector = String(safe.selector || "").trim();
+      if (selector) {
+        match.selector = selector;
+      } else if (safe.x !== undefined && safe.x !== null && safe.y !== undefined && safe.y !== null) {
+        match.x = Number(safe.x || 0);
+        match.y = Number(safe.y || 0);
+      }
+    } else if (op === "key") {
+      match.key = String(safe.key || "").trim();
+    }
     summary = String(safe.summary || `Navegador del panel · ${op}`).slice(0, 200);
   } else if (kind === "capture_screen") {
     category = "screen";
@@ -148,7 +191,18 @@ export function allowedModes(descriptor) {
     return ["once"];
   }
 
-  if (operation === "panel_browser" || operation === "capture_screen") {
+  if (operation === "panel_browser") {
+    const browserOp = String(match.browser_op || "").trim().toLowerCase();
+    if (browserOp === "open") {
+      return match.origin ? ["once", "permanent"] : ["once"];
+    }
+    if (PANEL_BROWSER_PERMANENT_OPS.has(browserOp)) {
+      return ["once", "permanent"];
+    }
+    return ["once"];
+  }
+
+  if (operation === "capture_screen") {
     return ["once", "permanent"];
   }
 
@@ -476,6 +530,9 @@ function publicApproval(record) {
       // delete_reminder también tienen su propio id; no puede sobrescribirlo
       // o el navegador intentará resolver el recurso equivocado.
       publicRecord.target_id = value;
+    } else if (kind === "panel_browser" && (key === "value" || key === "text")) {
+      const secretLen = String(value || "").length;
+      publicRecord[`${key}_length`] = secretLen;
     } else if (key !== "messages") {
       publicRecord[key] = value;
     }
